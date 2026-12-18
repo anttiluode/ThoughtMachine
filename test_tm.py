@@ -95,6 +95,22 @@ class T(unittest.TestCase):
             start, ops = random_program(rng)
             self.assertTrue(all(answers_for(start, ops)))
 
+    def test_creature_day_and_night(self):
+        from creature import Creature
+        c = Creature(self.m, seed=3, min_n=1)
+        tasks = c.stones(4)
+        recs = c.wake(tasks)
+        c.close_day(tasks, recs, c.ghosts(tasks))
+        handoffs = sum(len(t["steps"]) - 1 for t in tasks)
+        self.assertEqual(c.sleep(), 3 * handoffs)                    # every hand-off dreamt with each route
+        self.assertTrue(c.table)                                     # min_n = 1: one night makes habits
+        self.assertEqual(c.memory, [])
+        st = c.state()
+        c2 = Creature(self.m)
+        c2.load(st)
+        self.assertEqual(c2.table, c.table)
+        self.assertEqual(c2.day, 1)
+
     def test_auc_ties(self):
         self.assertEqual(auc([0.5] * 4, [1, 0, 1, 0]), 0.5)
         self.assertEqual(auc([1, 2, 3, 4], [0, 0, 1, 1]), 1.0)

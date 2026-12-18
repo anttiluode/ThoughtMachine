@@ -22,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import data as Dt
 import lm as L
 import page
+from creature import Creature
 from machine import OPS, ROUTES, Machine, clean, cue_of
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +36,27 @@ class State:
     lock = threading.Lock()
     tiny = False
     model = ""
+    creature = None
+
+
+def creature_file():
+    return os.path.join(HERE, "runs", "creature_live" + ("_tiny" if State.tiny else "") + ".json")
+
+
+def save_creature():
+    os.makedirs(os.path.join(HERE, "runs"), exist_ok=True)
+    with open(creature_file(), "w", encoding="utf-8") as f:
+        json.dump(clean(State.creature.state()), f, ensure_ascii=False)
+
+
+def new_creature(load=True):
+    c = Creature(State.m, seed=int(time.time()) % 100000)
+    if load and os.path.exists(creature_file()):
+        with open(creature_file(), encoding="utf-8") as f:
+            st = json.load(f)
+        c.load(st)
+        c.seed = st.get("seed", c.seed)
+    State.creature = c
 
 
 def latest_duel():
@@ -100,8 +122,21 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path == "/":
                 return self.file("index.html", "text/html; charset=utf-8")
-            if u.path in ("/style.css", "/duel.js"):
+            if u.path in ("/style.css", "/duel.js", "/creature_report.js"):
                 return self.file(u.path[1:], "text/css" if u.path.endswith("css") else "text/javascript")
+            if u.path == "/creature":
+                return self.file("creature.html", "text/html; charset=utf-8")
+            if u.path == "/api/creature/state":
+                return self.send(200, json.dumps(clean(State.creature.state())), "application/json")
+            if u.path == "/api/creature/reset":
+                with State.lock:
+                    new_creature(load=False)
+                    save_creature()
+                return self.send(200, json.dumps(clean(State.creature.state())), "application/json")
+            if u.path == "/api/creature/day":
+                return self.creature_day(q)
+            if u.path == "/api/creature/sleep":
+                return self.creature_sleep()
             if u.path == "/api/info":
                 d, folder = latest_duel()
                 words = sorted({w for f in Dt.SEQUENCES.values() for w in f[0]} | {a for p in Dt.R.values() for a, _, _ in p})
@@ -147,6 +182,56 @@ class Handler(BaseHTTPRequestHandler):
                 last = recs[0][-1]
                 self.sse("done", dict(passes=last["passes"], lexicon=m.lexicon_passes - lex0, right=last["right"],
                                       answer=last["top"][0][0], seconds=round(time.time() - t0, 2)))
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            traceback.print_exc()
+            self.sse("fail", dict(error=str(e)))
+
+    def creature_day(self, q):
+        self.sse_start()
+        try:
+            n = max(1, min(int(q.get("n", 10)), 24))
+            with State.lock:
+                c = State.creature
+                if c.memory:                          # a day not slept on: its stones are forgotten
+                    c.memory = []
+                tasks = c.stones_for_next(n)
+                self.sse("stones", dict(stones=[dict(start=t["start"], ops=[s["op"] for s in t["steps"]],
+                                                     cues=[s["cue"] for s in t["steps"]]) for t in tasks]))
+                started = set()
+
+                def on_step(i, s, rec):
+                    if i not in started:
+                        started.add(i)
+                        self.sse("begin", dict(i=i))
+                    self.sse("step", dict(i=i, rec=rec))
+                recs = c.wake(tasks, on_step=on_step, on_stone=lambda i, d: self.sse("stone", dict(i=i, **d)),
+                              one_by_one=True)
+                g = c.ghosts(tasks) if q.get("ghosts", "1") == "1" else {}
+                if g:
+                    self.sse("ghosts", g)
+                c.close_day(tasks, recs, g)
+                save_creature()
+                self.sse("state", c.state())
+            self.sse("end", {})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            traceback.print_exc()
+            self.sse("fail", dict(error=str(e)))
+
+    def creature_sleep(self):
+        self.sse_start()
+        try:
+            with State.lock:
+                c = State.creature
+                if not c.memory:
+                    raise ValueError("nothing to dream about: live a day first")
+                c.sleep(on_dream=lambda d: self.sse("dream", d))
+                save_creature()
+                self.sse("habits", dict(state=c.state(), changed=c.changed))
+            self.sse("end", {})
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as e:
@@ -203,8 +288,10 @@ def main(argv=None):
         print(f"loading {a.model} ...", flush=True)
         lm, State.model = L.load(a.model, a.revision), a.model
     State.m = Machine(lm, seed=int(time.time()) % 100000)
+    new_creature()
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
-    print(f"Thought Machine at http://localhost:{a.port}  ({lm.n} blocks; Ctrl+C to stop)", flush=True)
+    print(f"Thought Machine at http://localhost:{a.port}  and the creature at http://localhost:{a.port}/creature"
+          f"  ({lm.n} blocks; Ctrl+C to stop)", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

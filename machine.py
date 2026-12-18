@@ -307,7 +307,11 @@ class Machine:
                     routes[i], reasons[i], keys[i] = "start", "the start word, read as text", None
                 else:
                     po, no = tasks[i]["steps"][s - 1]["op"], tasks[i]["steps"][s]["op"]
-                    routes[i], reasons[i] = self.decide(policy, prev[i]["p1"], po, no)
+                    forced = (tasks[i].get("force") or {}).get(s)
+                    if forced:
+                        routes[i], reasons[i] = forced, f"dream: trying {forced} at this hand-off"
+                    else:
+                        routes[i], reasons[i] = self.decide(policy, prev[i]["p1"], po, no)
                     keys[i] = self.key(po, no, prev[i]["p1"])
             self._ensure_words([i for i in act if routes[i] == "verbal"], prev, passes)
             rows, writes, inputs = self._inputs(tasks, act, s, routes, prev)

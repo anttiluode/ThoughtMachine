@@ -35,8 +35,11 @@ toward the motor side. The page tints that window, so you can see where each ste
 pip install -r requirements.txt
 python serve.py            # loads Qwen3-1.7B (float32, ~7 GB of VRAM), then open http://localhost:8765
 python duel.py             # the measured comparison; writes runs/<time>/duel.json and duel.html
+python creature.py --days 8  # the sleeping creature, headless, against fixed habits; writes runs/<time>_creature/
 python -m unittest test_tm # plumbing tests on a random tiny model
 ```
+
+`serve.py` also serves the creature's world at http://localhost:8765/creature.
 
 `--tiny` on either script runs a random tiny model, which only tests the plumbing.
 
@@ -86,8 +89,9 @@ every way. The lexicon passes are reported separately, not hidden.
 - `machine.py`: the machine (frames, the batched forward pass with slot writes and the logit lens, the lexicon,
   word finishing, the chain with routing and checks, think-aloud, one-pass).
 - `duel.py`: the measured comparison.
+- `creature.py`: the sleeping creature (the habit table, day, night, the headless experiment).
 - `page.py`: the duel as a self-contained HTML page.
-- `serve.py` and `web/`: the live page (standard library HTTP server, server-sent events, no build step).
+- `serve.py` and `web/`: the live pages (`/`, `/creature`) (standard library HTTP server, server-sent events, no build step).
 - `lm.py` and `data.py`: shared with the earlier repos.
 - `test_tm.py`: plumbing tests.
 
@@ -182,8 +186,67 @@ accuracy after that many steps.
   solved without doing either operation. Those two columns say nothing about one-pass ability.
 - The adaptive grid now includes always-snap (hi = 0).
 
+## v2: two new ways, from the first duel
+
+**Aware routing.** The first duel showed that the best route depends on whether the operation changes. Snap wins
+while the same operation repeats, and the spoken word wins when the operation switches (capital → kind). The
+**aware** router uses exactly that: verbal when the operation changes; while it repeats, snap when p1 ≥ hi and
+soft otherwise. **Aware + check** adds the check.
+
+**Latent think-aloud.** Thinking aloud degraded least over many steps because the whole list stays in the
+context. The latent list keeps that list, but never speaks the answers. Each answer is written as a state (snap
+or soft) into a neutral slot where its word would have stood:
+`Word: Monday / plunk: [s1] / plunk: [s2] / plunk:`. That costs one pass per step and carries the history.
+**Latent restated** uses `plunk: [s1] / Word: [s1] / plunk:`, the format that does not misread compositions.
+
+**Mixed programs.** A random start word followed by 2–4 operations, leaning toward changing the operation. Two
+new operations make that possible:
+- **season** (frell): January → winter.
+- **rank** (gorm): three → third.
+
+So programs like `March → season → next → next` (spring, summer, autumn) and `two → next → rank → next` (three,
+third, fourth) exist. Capitals are kind "city" in the answer key. That is never shown as an example, so
+`France → capital → kind` stays as it was. Mixed programs are scored in the duel and are never used to choose
+anything.
+
+## The sleeping creature (creature.py, /creature)
+
+A Thought Machine that learns its own thinking habits while it sleeps.
+
+**Day.** The creature meets stones. Each stone carries a start word and a mixed program. To eat it has to think
+the program through: a right answer is food (1), and every forward pass costs energy (0.1 by default). At each
+hand-off it picks a route from its **habit table**, keyed by three things:
+- whether the operation changes
+- which operation comes next
+- how sure the last step was (sure ≥ 0.7, torn ≥ 0.3, lost)
+
+A key with no habit yet falls back to the p1 rule.
+
+**Night.** It replays the day. Every hand-off of every stone is dreamt three times, with snap, soft and verbal
+forced at that hand-off and the creature's habits everywhere else. These are real forward passes on the same
+examples, at no daytime cost. Each dream's score is credited to (that hand-off's key, that route). A key's habit
+becomes the route with the best mean score once each route has been dreamt there at least three times.
+**Only routing is consolidated; the weights never change.**
+
+**The measure.** Every day brings new stones: new words, new programs, new examples. Fixed habits are scored on
+the same stones: always snap, always verbal, the p1 rule, and aware. If sleep teaches something that carries
+over, the creature's daily score rises above its own day-1 level and toward or past the best fixed habit.
+
+**In the browser:**
+- The creature walks to each stone, thinks in a bubble (every step, with the route as a colored dot), and eats
+  or doesn't.
+- At night it curls up, and the dream bubble shows each replayed hand-off with all three outcomes.
+- The habit table lights up where a habit changed.
+- The day curve plots the creature against the fixed habits.
+- Click any stone in the log to see the full trace with the logit lens.
+- The creature's state is kept in `runs/creature_live.json` between runs. "Reset creature" starts over.
+
+Not run yet on the real model; tested only on the tiny random model.
+
 ## Next
 
-**Option B, the sleeping creature:** an HTML world with a creature whose actions are steps. While awake it uses
-the router. While it sleeps it replays the day's traces and consolidates which route worked where (routing first,
-weights later).
+- Rerun the duel. It now includes the restated think-aloud, aware routing, latent lists, mixed programs and
+  always-snap in the grid.
+- Run `creature.py --days 8`: does sleep beat the best fixed habit on new stones?
+- Consolidating into the weights: once a habit is stable, compile it (ReusableThoughtCompiler style), so the
+  routing it chose stops needing a choice.
