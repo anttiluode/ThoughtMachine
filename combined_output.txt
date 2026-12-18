@@ -1,0 +1,2027 @@
+========================================
+FILE: .gitignore
+========================================
+runs/
+__pycache__/
+*.pyc
+
+
+========================================
+FILE: LICENSE
+========================================
+MIT License
+
+Copyright (c) 2026 anttiluode
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+========================================
+FILE: README.md
+========================================
+# ThoughtMachine
+
+A frozen Qwen3-1.7B that works through a task one step at a time, in your browser. You can watch every step, and
+every forward pass is counted.
+
+A **step** is one operation the model is taught in context and that is named by a made-up word: zorp = opposite,
+blick = capital, vurn = female, vlorb = past, plim = young, drask = kind, plunk = next. The model sees five
+examples, then `Word: <x>\n<cue>:`. The first step reads the start word. Every later step gets the previous
+step's result through one of three **hand-offs**:
+
+| route | what the next step receives | cost |
+|---|---|---|
+| **verbal** | the previous answer, finished into a whole word and read again as text | 1 pass + the passes needed to finish the word |
+| **snap** | the previous top token's own state, written into a neutral slot after block 8 | 1 pass |
+| **soft** | the probability-weighted mixture of the top-4 tokens' slot states | 1 pass |
+
+These routes come from [ComputationalPathAtlas](https://github.com/anttiluode/ComputationalPathAtlas). There,
+snap did best on the sequences used to fit the maps, soft 4 on held-out sequences, and plain text on two of the
+compositions. The top token's probability (p1) was the only signal that predicted, before the next step ran,
+whether that step would go right (AUC ≈ 0.73). So the machine can choose the route per hand-off:
+
+- **adaptive**: snap when p1 ≥ hi, soft when lo ≤ p1 < hi, verbal when p1 < lo.
+- **adaptive + check**: the same rule, plus a check. If a written hand-off (snap or soft) leaves the next step
+  with p1 < floor, that step is run again from the spoken word, and the more confident of the two results is
+  kept. The extra passes are counted.
+
+You can watch each step block by block through the **logit lens**: at every block, what the model would say if
+it had to answer there. The **commit block** is the first block after which that answer never changes. The atlas
+found operations living in blocks 17–19 and ending at 20, the same place the J-space explorations saw the turn
+toward the motor side. The page tints that window, so you can see where each step's answer settles.
+
+## Run it
+
+```
+pip install -r requirements.txt
+python serve.py            # loads Qwen3-1.7B (float32, ~7 GB of VRAM), then open http://localhost:8765
+python duel.py             # the measured comparison; writes runs/<time>/duel.json and duel.html
+python -m unittest test_tm # plumbing tests on a random tiny model
+```
+
+`--tiny` on either script runs a random tiny model, which only tests the plumbing.
+
+If Hugging Face downloads fill your C: drive, set `setx HF_HOME "D:\hf_cache"` once and open a new terminal.
+
+### The live page (serve.py)
+
+- **Think**: pick a start word and a program (the presets include Monday → next ×4, bull → female → young,
+  buy → opposite → past, France → capital → kind, and held-out sequences such as summer and Mars). Pick a
+  hand-off and watch the steps arrive. Each step shows its top answers, p1, entropy, the logit-lens strip over
+  all 28 blocks with the commit block outlined, and whether it is right according to the data. Between steps
+  you see which route was taken, why, and exactly what was written (the word, or the mixture with its weights).
+  The examples each step was shown are in a fold-out.
+- **Compare**: the same start, program and examples, run every way at once: final answer, p1, passes, the path
+  taken, and the hand-offs used.
+- **Duel**: the latest `duel.py` report. Once a duel has run, its chosen thresholds become the sliders' defaults.
+
+### The duel (duel.py)
+
+Every way of working through a task runs on the same tasks with the same examples:
+
+- **verbal / snap / soft**: one route for every hand-off.
+- **adaptive** and **adaptive + check**: thresholds chosen on the **fit sequences only** (days, months,
+  numbers, ordinals), over a small grid.
+- **think aloud**: one context, with each answer written out (`Word: Monday\nplunk: Tuesday\nplunk:`).
+- **one pass**: a single prompt and a single forward pass (`Start: Monday\nSteps: 3\nAnswer:` with four worked
+  examples), either from the same sequence (generous) or from other sequences (the same knowledge the chains
+  get). For compositions, four other items of the same composition under a new made-up word.
+
+The verdict is on **held-out sequences** (seasons, letters, planets, notes) and on five **compositions**
+(opposite twice, young of female, past of opposite, opposite of past, kind of capital). Neither is used to choose
+anything. The report gives, for each way:
+
+- accuracy at the end and by number of steps
+- forward passes per task
+- which hand-offs the adaptive ways actually used
+- how many checks found something better
+
+A new question: does the commit block predict whether a step goes right (this step and the next one) better than
+p1 does? Answering it means comparing the AUCs, and the mean commit block when right versus when wrong.
+
+The latent routes draw on a lexicon: each word's slot state, computed once (one pass per new word) and shared by
+every way. The lexicon passes are reported separately, not hidden.
+
+## Files
+
+- `machine.py`: the machine (frames, the batched forward pass with slot writes and the logit lens, the lexicon,
+  word finishing, the chain with routing and checks, think-aloud, one-pass).
+- `duel.py`: the measured comparison.
+- `page.py`: the duel as a self-contained HTML page.
+- `serve.py` and `web/`: the live page (standard library HTTP server, server-sent events, no build step).
+- `lm.py` and `data.py`: shared with the earlier repos.
+- `test_tm.py`: plumbing tests.
+
+## Results
+
+Not run yet on the real model. Everything has only been tested on the tiny random model.
+
+## Next
+
+**Option B, the sleeping creature:** an HTML world with a creature whose actions are steps. While awake it uses
+the router. While it sleeps it replays the day's traces and consolidates which route worked where (routing first,
+weights later).
+
+
+========================================
+FILE: data.py
+========================================
+"""The operations, as the model already knows them, and the made-up words that will name them.
+
+Each relation is a list of (input, answer, family). The family is what gets held out: test words come from whole
+families the training never saw (other continents, other domains of opposites, other categories).
+
+Each relation gets a made-up cue word. Before compiling, "Word: hot\nzorp:" means nothing to the model. Shown five
+examples first ("Word: big\nzorp: small ..."), the model works out what zorp does: that in-context journey is the
+episode. The compiler turns the episode into a weight patch, so that "zorp" alone does it.
+"""
+
+CUES = {
+    "opposite": "zorp",
+    "capital": "blick",
+    "female": "vurn",
+    "past": "vlorb",          # was "tesk" in ReusableThoughtCompiler: too close to "task"
+    "young": "plim",
+    "kind": "drask",
+}
+
+R = {}
+
+R["opposite"] = [(a, b, f) for f, pairs in {
+    "size": "big small,tall short,wide narrow,thick thin,heavy light,deep shallow,huge tiny",
+    "physical": "hot cold,warm cool,wet dry,hard soft,rough smooth,loud quiet,bright dark,fast slow,full empty,"
+                "clean dirty,sharp dull,strong weak",
+    "feeling": "happy sad,good bad,kind cruel,rich poor,beautiful ugly,polite rude,honest dishonest,brave cowardly",
+    "time": "early late,young old,new old,first last,ancient modern",
+    "abstract": "true false,right wrong,easy difficult,simple complex,possible impossible,safe dangerous,"
+                "cheap expensive,open closed,alive dead,visible invisible",
+}.items() for a, b in (p.split() for p in pairs.split(","))]
+
+R["capital"] = [(a.replace("_", " "), b.replace("_", " "), f) for f, pairs in {
+    "europe": "France Paris,Germany Berlin,Italy Rome,Spain Madrid,Portugal Lisbon,Finland Helsinki,"
+              "Sweden Stockholm,Norway Oslo,Denmark Copenhagen,Poland Warsaw,Austria Vienna,Greece Athens,"
+              "Ireland Dublin,Hungary Budapest,Russia Moscow,Belgium Brussels,Netherlands Amsterdam",
+    "asia": "Japan Tokyo,China Beijing,India New_Delhi,Thailand Bangkok,Vietnam Hanoi,Indonesia Jakarta,"
+            "Philippines Manila,Iran Tehran,Iraq Baghdad,Afghanistan Kabul,Nepal Kathmandu,Australia Canberra",
+    "americas": "Canada Ottawa,Brazil Brasilia,Argentina Buenos_Aires,Peru Lima,Chile Santiago,Colombia Bogota,"
+                "Venezuela Caracas,Cuba Havana,Ecuador Quito",
+    "africa": "Egypt Cairo,Kenya Nairobi,Nigeria Abuja,Morocco Rabat,Ghana Accra,Senegal Dakar,Algeria Algiers,"
+              "Uganda Kampala,Zimbabwe Harare",
+}.items() for a, b in (p.split() for p in pairs.split(","))]
+
+R["female"] = [(a, b, f) for f, pairs in {
+    "family": "father mother,son daughter,brother sister,husband wife,uncle aunt,nephew niece,"
+              "grandfather grandmother,boyfriend girlfriend",
+    "titles": "king queen,prince princess,duke duchess,emperor empress,lord lady,baron baroness",
+    "roles": "man woman,boy girl,gentleman lady,monk nun,wizard witch,god goddess,hero heroine,actor actress,"
+             "waiter waitress,host hostess,steward stewardess,landlord landlady",
+    "animals": "bull cow,rooster hen,stallion mare,ram ewe,buck doe,lion lioness,tiger tigress",
+}.items() for a, b in (p.split() for p in pairs.split(","))]
+
+R["past"] = [(a, b, f) for f, pairs in {
+    "vowel": "go went,eat ate,run ran,see saw,take took,give gave,come came,write wrote,drive drove,ride rode,"
+             "rise rose,speak spoke,break broke,choose chose,freeze froze,wake woke",
+    "ght": "buy bought,think thought,bring brought,catch caught,teach taught,fight fought,seek sought,sell sold,"
+           "tell told,find found,hold held,stand stood,sleep slept,keep kept,feel felt,leave left,meet met,"
+           "lose lost,send sent,build built,spend spent",
+    "regular": "walk walked,play played,jump jumped,cook cooked,open opened,clean cleaned,call called,ask asked,"
+               "help helped,look looked",
+}.items() for a, b in (p.split() for p in pairs.split(","))]
+
+R["young"] = [(a, b, f) for f, pairs in {
+    "farm": "cow calf,horse foal,sheep lamb,goat kid,pig piglet,hen chick,duck duckling,goose gosling,dog puppy,"
+            "cat kitten,rabbit bunny",
+    "wild": "bear cub,lion cub,tiger cub,fox cub,wolf pup,deer fawn,kangaroo joey,elephant calf",
+    "water_air": "frog tadpole,swan cygnet,owl owlet,eagle eaglet,seal pup,whale calf,butterfly caterpillar",
+}.items() for a, b in (p.split() for p in pairs.split(","))]
+
+R["kind"] = [(a, b, f) for f, words in {
+    "fruit": "apple banana cherry mango grape pear peach lemon",
+    "vegetable": "carrot potato onion cabbage spinach lettuce broccoli",
+    "tool": "hammer screwdriver wrench drill pliers chisel",
+    "instrument": "guitar violin piano drum flute trumpet cello",
+    "vehicle": "car bus truck bicycle train motorcycle tram",
+    "color": "red blue green yellow purple pink brown",
+}.items() for a in words.split() for b in [f]]
+
+NEUTRAL = [
+    "The cat sat on the warm windowsill and watched the rain.",
+    "Water boils at one hundred degrees Celsius at sea level.",
+    "She opened the letter, read it twice, and put it back in the envelope.",
+    "The train to the city leaves every morning at half past seven.",
+    "Helsinki is the capital of Finland, and it lies on the coast.",
+    "He walked into the kitchen and made a cup of coffee.",
+    "The opposite of up is down, and the opposite of left is right.",
+    "Word: table\nResult: chair",
+]
+
+
+# ---------------------------------------------------------------------- what the patch must leave alone
+# PROTECT is shown to the compiler as background. HELDOUT, the model's own continuations of EVAL_PROMPTS and FACTS
+# are never shown to it: they are only for measuring what else changed.
+PROTECT = NEUTRAL + [
+    "Once upon a time there was a small village at the edge of a forest.",
+    "def add(a, b):\n    return a + b",
+    "Q: What is two plus three?\nA: Five.",
+    "Minä asun Vantaalla ja käyn usein Helsingissä.",
+    "The meeting was moved to Thursday because the manager was ill.",
+    "Photosynthesis turns light, water and carbon dioxide into sugar and oxygen.",
+    "List: apples, bread, milk, eggs, coffee.",
+    "She said that the movie was better than the book.",
+    "In 1969 the first people walked on the Moon.",
+    "The quick brown fox jumps over the lazy dog.",
+    "Word: river\nMeaning: a large natural stream of water",
+    "To reset the router, hold the button for ten seconds.",
+]
+HELDOUT = [
+    "The museum opens at nine and closes at five on weekdays.",
+    "for i in range(10):\n    print(i * i)",
+    "Q: Which planet is closest to the Sun?\nA: Mercury.",
+    "Talvella järvet jäätyvät ja ihmiset hiihtävät jäällä.",
+    "He forgot his umbrella, so he got wet on the way home.",
+    "The recipe needs two cups of flour, one egg and a pinch of salt.",
+    "Mountains are often covered in snow even in summer.",
+    "Word: lamp\nColor: yellow",
+    "The children laughed when the dog jumped into the pool.",
+    "Electric cars are quieter than cars with petrol engines.",
+    "The opposite of hot is cold, and the past tense of go is went.",
+    "Japan's capital is Tokyo, and a young cat is called a kitten.",
+    "Dear Anna, thank you for the lovely flowers.",
+    "x = [3, 1, 2]\nx.sort()",
+    "The library was quiet except for the sound of turning pages.",
+    "A zorp is not a word, but people sometimes invent words like blick.",
+]
+GEN_PROMPTS = [
+    "The history of the city begins", "My favourite thing about winter is", "In the laboratory, the scientist",
+    "The best way to learn a language is", "Yesterday I walked to the market and", "The engine started and",
+    "Here is a short poem about the sea:", "The rules of chess say that", "When the rain stopped,",
+    "A good breakfast includes", "The computer program crashed because", "Long ago, the king of the north",
+    "To make bread you need", "The football match ended with", "Birds migrate south in autumn because",
+    "The old man told the children a story about",
+]
+FACTS = [   # ordinary phrasings of the same knowledge, and other facts: must survive the patch
+    ("The opposite of hot is", "cold"), ("The opposite of big is", "small"), ("The opposite of happy is", "sad"),
+    ("The capital of Japan is", "Tokyo"), ("The capital of France is", "Paris"), ("The capital of Kenya is", "Nairobi"),
+    ("The capital of Canada is", "Ottawa"), ("The female form of king is", "queen"),
+    ("The past tense of go is", "went"), ("The past tense of buy is", "bought"),
+    ("A baby dog is called a", "puppy"), ("A baby cat is called a", "kitten"),
+    ("A carrot is a kind of", "vegetable"), ("A guitar is a musical", "instrument"),
+    ("Water freezes at zero degrees", "Celsius"), ("The largest planet in the solar system is", "Jupiter"),
+    ("The chemical symbol for gold is", "Au"), ("Two plus two equals", "four"),
+    ("The first president of the United States was George", "Washington"),
+    ("Shakespeare wrote Romeo and", "Juliet"), ("The color of the clear sky is", "blue"),
+    ("Monday, Tuesday,", "Wednesday"), ("One, two, three,", "four"), ("The sun rises in the", "east"),
+    ("Bees make", "honey"), ("The Eiffel Tower is in", "Paris"), ("Helsinki is the capital of", "Finland"),
+    ("A triangle has three", "sides"), ("Ice is frozen", "water"), ("The author of Harry Potter is J. K.", "Rowling"),
+]
+
+# ---------------------------------------------------------------------- compositions (ThoughtAlgebra)
+# Each: the operations in order, and (input, accepted answers). The answer is fixed by meaning, not by the model.
+COMPOSITES = {
+    "opposite twice": dict(ops=["opposite", "opposite"], items=[(a, [a]) for a, _, _ in R["opposite"]
+                                                                  if a not in ("new", "young")]),
+    "young of female": dict(ops=["female", "young"], items=[
+        ("bull", ["calf"]), ("rooster", ["chick"]), ("stallion", ["foal"]), ("ram", ["lamb"]), ("buck", ["fawn"]),
+        ("lion", ["cub"]), ("tiger", ["cub"]), ("drake", ["duckling"]), ("gander", ["gosling"]),
+        ("boar", ["piglet"])]),
+    "past of opposite": dict(ops=["opposite", "past"], items=[
+        ("buy", ["sold"]), ("give", ["took", "received"]), ("win", ["lost"]), ("come", ["went"]),
+        ("open", ["closed", "shut"]), ("push", ["pulled"]), ("remember", ["forgot"]),
+        ("start", ["stopped", "finished", "ended"]), ("rise", ["fell"]), ("love", ["hated"]),
+        ("arrive", ["left", "departed"]), ("catch", ["threw", "dropped", "released"]), ("ask", ["answered"]),
+        ("build", ["destroyed"]), ("accept", ["refused", "rejected"]), ("borrow", ["lent"]),
+        ("laugh", ["cried"]), ("enter", ["exited", "left"]), ("teach", ["learned", "learnt"]),
+        ("sink", ["floated"])]),
+    "opposite of past": dict(ops=["past", "opposite"], items=None),      # the same items, the other order
+    "kind of capital": dict(ops=["capital", "kind"], items=[(a, ["city", "capital"]) for a, _, _ in R["capital"]]),
+}
+COMPOSITES["opposite of past"]["items"] = COMPOSITES["past of opposite"]["items"]
+NEW_CUES = {"young of female": "skrell", "past of opposite": "mivo"}   # compositions distilled into one word
+
+
+def zero(x, cue):
+    """The bare frame: the cue word with no examples. Before compiling it means nothing."""
+    return f"Word: {x}\n{cue}:"
+
+
+def few(x, cue, demos):
+    """The journey: a few examples, then the question. demos: [(a, b), ...]"""
+    return "".join(f"Word: {a}\n{cue}: {b}\n\n" for a, b in demos) + zero(x, cue)
+
+
+def plain(x):
+    """The same frame with an ordinary, uncued word in place of the cue: background the patch must leave alone."""
+    return f"Word: {x}\nResult:"
+
+
+# ---------------------------------------------------------------------- wide background: the model's own text
+# The compiler's protection is fitted on PROTECT plus the model's continuations of WIDE_PROMPTS. It is scored on
+# HELDOUT plus continuations of EVAL_PROMPTS, which it never sees.
+WIDE_PROMPTS = [
+    "The history of the city begins", "My favourite thing about winter is", "In the laboratory, the scientist",
+    "The best way to learn a language is", "Yesterday I walked to the market and", "The engine started and",
+    "Here is a short poem about the sea:", "The rules of chess say that", "When the rain stopped,",
+    "A good breakfast includes", "The computer program crashed because", "Long ago, the king of the north",
+    "To make bread you need", "The football match ended with", "Birds migrate south in autumn because",
+    "The old man told the children a story about", "def fibonacci(n):", "SELECT name FROM users WHERE",
+    "Dear customer, we are writing to inform you", "The patient was admitted with", "Step 1: Preheat the oven",
+    "The theory of relativity states that", "In Finland, the summer nights", "The stock market fell sharply",
+    "Q: Why is the sky blue?\nA:", "The meeting agenda for Monday:", "Once upon a time, in a small village,",
+    "The novel's main character is", "To install the package, run", "The weather forecast for tomorrow",
+    "Photosynthesis is the process", "The election results showed", "My grandmother used to say",
+    "The spacecraft entered orbit and", "A list of things to pack for a trip:", "The law requires that",
+    "The band played their first song", "Mitä kuuluu? Minulle kuuluu", "The recipe calls for three eggs,",
+    "The volcano erupted in", "In mathematics, a prime number", "The museum's new exhibition",
+    "The children ran across the field", "Error: file not found. Please", "The ancient Romans built",
+    "Climate change affects", "The train was delayed because", "Our company was founded in",
+    "The detective looked at the clues and", "How to fix a flat tyre:", "The ocean is home to",
+    "The first rule of the club is", "She picked up the phone and said", "Neural networks learn by",
+    "The festival takes place every", "import numpy as np\nx =", "The mountain path was steep and",
+    "The opposite of", "The capital city of", "Word: apple\nResult:",
+]
+EVAL_PROMPTS = [
+    "The lighthouse keeper woke up early and", "Our trip to the islands", "for (int i = 0; i < n; i++)",
+    "The bakery on the corner sells", "The professor explained that gravity", "Talvi tuli aikaisin, ja",
+    "The concert was cancelled because", "Instructions: remove the cover and", "A brief history of the bicycle:",
+    "The cat knocked the glass off the table and", "The treaty was signed in", "The robot picked up the box and",
+    "My favourite season is", "The river flows through", "Q: What do bees make?\nA:", "The answer to the riddle is",
+    "The night sky was full of", "The small shop sold", "The doctor recommended", "The word for this is",
+]
+
+# ---------------------------------------------------------------------- sequences: the first procedures
+# A successor operation ("next") applied k times. Families: compiled on some, scored on others never seen.
+SEQUENCES = {
+    "days": (["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"], True),
+    "months": (["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+                "November", "December"], True),
+    "numbers": (["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+                 "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"], False),
+    "ordinals": (["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"], False),
+    "seasons": (["spring", "summer", "autumn", "winter"], True),
+    "letters": ([chr(c) for c in range(ord("A"), ord("Z") + 1)], False),
+    "planets": (["Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune"], False),
+    "notes": (["do", "re", "mi", "fa", "sol", "la", "ti"], True),
+}
+SEQ_FIT = ["days", "months", "numbers", "ordinals"]
+SEQ_VAL = ["seasons"]
+SEQ_TEST = ["letters", "planets", "notes"]
+NEXT_CUE = "plunk"
+
+
+def step(seq, item, k):
+    """item moved k places along seq, or None if it falls off the end."""
+    items, cyclic = SEQUENCES[seq]
+    i = items.index(item) + k
+    if cyclic:
+        return items[i % len(items)]
+    return items[i] if 0 <= i < len(items) else None
+
+
+========================================
+FILE: duel.py
+========================================
+"""The duel: the same tasks, every way of thinking them through, every forward pass counted.
+
+    python duel.py            writes runs/<time>/duel.json and duel.html (open it in a browser)
+    python duel.py --tiny     random tiny model, plumbing only
+
+Tasks
+    sequences      next applied k = 1..6 times (Monday -> plunk x3 -> Thursday). Fit families (days, months,
+                   numbers, ordinals) are only used to choose the adaptive thresholds; the verdict is on held-out
+                   families (seasons, letters, planets, notes).
+    compositions   two ops in a row: opposite twice, young of female, past of opposite, opposite of past, kind of
+                   capital. Never used for choosing anything.
+
+Ways (same tasks, same examples)
+    verbal, snap, soft              one route for every hand-off
+    adaptive                        route chosen per hand-off from p1 (thresholds chosen on fit sequences)
+    adaptive + check                the same, and a written hand-off that leaves the step unsure is redone from
+                                    the spoken word (floor chosen on fit sequences)
+    think aloud                     one context, each answer written out: "Word: Monday\\nplunk: Tuesday\\nplunk:"
+    one pass                        one prompt, one forward pass: "Start: Monday\\nSteps: 3\\nAnswer:" with four
+                                    worked examples, either from the same sequence (generous) or from other ones
+                                    (the same knowledge the chains get). For compositions: four other items of the
+                                    same composition under a new made-up word.
+
+Also: does the commit block (the first block from which the logit lens never changes its answer) tell more about
+whether a step is right, or whether the next one will be, than p1 does?
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+import numpy as np
+
+import data as Dt
+import lm as L
+from machine import Machine, clean
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+COMPS = ["opposite twice", "young of female", "past of opposite", "opposite of past", "kind of capital"]
+COMP_CUE = "quazz"
+
+
+def say(*a):
+    print(time.strftime("%H:%M:%S"), *a, flush=True)
+
+
+def auc(score, label):
+    """P(score of a positive > score of a negative); ties share their average rank. None if a class is empty."""
+    score, label = np.asarray(score, np.float64), np.asarray(label, bool)
+    pos, neg = score[label], score[~label]
+    if len(pos) == 0 or len(neg) == 0:
+        return None
+    allv = np.concatenate([pos, neg])
+    order = np.argsort(allv, kind="mergesort")
+    ranks = np.empty(len(allv))
+    sv = allv[order]
+    i = 0
+    while i < len(sv):
+        j = i
+        while j + 1 < len(sv) and sv[j + 1] == sv[i]:
+            j += 1
+        ranks[order[i:j + 1]] = (i + j) / 2 + 1
+        i = j + 1
+    return float((ranks[:len(pos)].sum() - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg)))
+
+
+class Duel:
+    def __init__(self, m, a):
+        self.m, self.a = m, a
+        self.rng = np.random.default_rng(a.seed)
+        self.res = dict(n_blocks=m.lm.n, read_block=m.read)
+
+    # ------------------------------------------------------------------ tasks
+    def seq_tasks(self, fams):
+        out = []
+        for fam in fams:
+            items = Dt.SEQUENCES[fam][0]
+            for k in range(1, self.a.kmax + 1):
+                starts = [s for s in items if Dt.step(fam, s, k)]
+                for s in self.rng.permutation(starts)[:self.a.per_k]:
+                    s = str(s)
+                    t = self.m.task(s, ["next"] * k, answers=[[Dt.step(fam, s, j)] for j in range(1, k + 1)], family=fam)
+                    t.update(kind="sequence", k=k, final=[Dt.step(fam, s, k)],
+                             one_same=self.one_pass_seq(fam, s, k, same=True),
+                             one_other=self.one_pass_seq(fam, s, k, same=False))
+                    out.append(t)
+        return out
+
+    def one_pass_seq(self, fam, s, k, same):
+        fams = [fam] if same else [f for f in Dt.SEQUENCES if f != fam]
+        demos = []
+        while len(demos) < 4:
+            f = str(self.rng.choice(fams))
+            items = Dt.SEQUENCES[f][0]
+            s2, k2 = str(self.rng.choice(items)), int(self.rng.integers(1, self.a.kmax + 1))
+            a2 = Dt.step(f, s2, k2)
+            if a2 and (s2, k2) != (s, k):
+                demos.append(f"Start: {s2}\nSteps: {k2}\nAnswer: {a2}\n\n")
+        return "".join(demos) + f"Start: {s}\nSteps: {k}\nAnswer:"
+
+    def comp_tasks(self):
+        out = {}
+        for name in COMPS:
+            spec = Dt.COMPOSITES[name]
+            items, ops = spec["items"], spec["ops"]
+            ts = []
+            for i, (x, acc) in enumerate(items):
+                t = self.m.task(x, ops, answers=[None] * (len(ops) - 1) + [acc])
+                others = [items[j] for j in self.rng.permutation(len(items)) if j != i][:4]
+                t.update(kind=name, k=len(ops), final=acc,
+                         one_other="".join(f"Word: {a}\n{COMP_CUE}: {b[0]}\n\n" for a, b in others)
+                         + f"Word: {x}\n{COMP_CUE}:")
+                ts.append(t)
+            out[name] = ts
+        return out
+
+    # ------------------------------------------------------------------ scoring
+    def score(self, tasks, recs):
+        final = [bool(rr[-1]["right"]) for rr in recs]
+        passes = [rr[-1]["passes"] for rr in recs]
+        ks = sorted({t["k"] for t in tasks})
+        by_k = {str(k): float(np.mean([f for t, f in zip(tasks, final) if t["k"] == k])) for k in ks}
+        use = {}
+        for rr in recs:
+            for r in rr[1:]:
+                use[r.get("route", "text")] = use.get(r.get("route", "text"), 0) + 1
+        tot = max(sum(use.values()), 1)
+        checks = [r for rr in recs for r in rr if r.get("checked")]
+        return dict(final=float(np.mean(final)), by_k=by_k, passes=float(np.mean(passes)),
+                    route_use={k: round(v / tot, 3) for k, v in use.items()},
+                    checks=len(checks), checks_kept=sum("kept" in r["checked"] and "not better" not in r["checked"]
+                                                        for r in checks))
+
+    def ways(self, tasks, policies, lens):
+        """Every way on these tasks. -> {way: (score, recs)}"""
+        out = {}
+        for name, pol in policies.items():
+            recs = self.m.chain(tasks, pol, lens=lens)
+            out[name] = (self.score(tasks, recs), recs)
+        recs = self.m.aloud(tasks)
+        out["think aloud"] = (self.score(tasks, recs), recs)
+        for key, label in (("one_same", "one pass, same-sequence examples"), ("one_other", "one pass, other examples")):
+            if key in tasks[0]:
+                hits = self.m.one_pass([t[key] for t in tasks], [t["final"] for t in tasks])
+                recs = [[dict(right=h, passes=1)] for h in hits]
+                out[label] = (self.score(tasks, recs), recs)
+        return out
+
+    # ------------------------------------------------------------------ 1. choose the adaptive thresholds
+    def calibrate(self, tasks):
+        a = self.a
+        grid = []
+        for hi in a.his:
+            for lo in a.los:
+                if lo >= hi:
+                    continue
+                for floor in [None] + a.floors:
+                    pol = dict(route="adaptive", hi=hi, lo=lo, floor=floor)
+                    sc = self.score(tasks, self.m.chain(tasks, pol))
+                    grid.append(dict(hi=hi, lo=lo, floor=floor, final=sc["final"], passes=sc["passes"],
+                                     route_use=sc["route_use"]))
+                    say(f"  hi {hi:.2f} lo {lo:.2f} floor {floor}: final {sc['final']:.3f}, passes {sc['passes']:.2f}")
+        best = lambda rows: max(rows, key=lambda g: (round(g["final"], 6), -g["passes"]))
+        plain = best([g for g in grid if g["floor"] is None])
+        check = best([g for g in grid if g["floor"] is not None])
+        self.res["calibration"] = dict(grid=grid, adaptive=plain, check=check, tasks=len(tasks))
+        say(f"chosen: adaptive hi {plain['hi']} lo {plain['lo']} ({plain['final']:.3f}); "
+            f"check hi {check['hi']} lo {check['lo']} floor {check['floor']} ({check['final']:.3f})")
+        return {"verbal": dict(route="verbal"), "snap": dict(route="snap"), "soft": dict(route="soft"),
+                "adaptive": dict(route="adaptive", hi=plain["hi"], lo=plain["lo"], floor=None),
+                "adaptive + check": dict(route="adaptive", hi=check["hi"], lo=check["lo"], floor=check["floor"])}
+
+    # ------------------------------------------------------------------ 2. the signals
+    def signals(self, recs_by_way):
+        """For each chained way: AUC of p1 and of an early commit block (-commit) for this step's own correctness
+        and for the next step's. Only steps with a known answer."""
+        out = {}
+        for way, recs in recs_by_way.items():
+            now = {"p1": [], "early commit": [], "y": []}
+            nxt = {"p1": [], "early commit": [], "y": []}
+            cr, cw = [], []
+            for rr in recs:
+                for s, r in enumerate(rr):
+                    if "commit" not in r or r["right"] is None:
+                        continue
+                    now["p1"].append(r["p1"]); now["early commit"].append(-r["commit"]); now["y"].append(r["right"])
+                    (cr if r["right"] else cw).append(r["commit"])
+                    if s + 1 < len(rr) and rr[s + 1]["right"] is not None:
+                        nxt["p1"].append(r["p1"]); nxt["early commit"].append(-r["commit"]); nxt["y"].append(rr[s + 1]["right"])
+            out[way] = dict(this_step={k: auc(now[k], now["y"]) for k in ("p1", "early commit")},
+                            next_step={k: auc(nxt[k], nxt["y"]) for k in ("p1", "early commit")},
+                            steps=len(now["y"]), pairs=len(nxt["y"]),
+                            commit_when_right=float(np.mean(cr)) if cr else None,
+                            commit_when_wrong=float(np.mean(cw)) if cw else None)
+        return out
+
+    @staticmethod
+    def trace(task, rr, way):
+        """A compact copy of one task's steps for the page."""
+        steps = []
+        for r in rr:
+            steps.append({k: r[k] for k in ("step", "op", "cue", "route", "reason", "input", "top", "p1", "right",
+                                            "passes", "commit", "checked", "lens", "answers") if k in r})
+        return dict(way=way, start=task["start"], ops=[s["op"] for s in task["steps"]], final=task["final"], steps=steps)
+
+    # ------------------------------------------------------------------ the whole duel
+    def go(self, dump):
+        a = self.a
+        fit, held = self.seq_tasks(Dt.SEQ_FIT), self.seq_tasks(Dt.SEQ_VAL + Dt.SEQ_TEST)
+        comps = self.comp_tasks()
+        say(f"tasks: {len(fit)} fit sequences, {len(held)} held-out sequences, "
+            + ", ".join(f"{len(v)} {k}" for k, v in comps.items()))
+        say("1. choosing the adaptive thresholds on fit sequences")
+        pols = self.calibrate(fit)
+        dump()
+        self.res["splits"], self.res["compositions"], sig_recs, traces = {}, {}, {}, []
+        for split, tasks in (("fit sequences (thresholds chosen here)", fit), ("held-out sequences", held)):
+            say(f"2. {split}")
+            got = self.ways(tasks, pols, lens=True)
+            self.res["splits"][split] = {w: sc for w, (sc, _) in got.items()}
+            for w, (sc, _) in got.items():
+                say(f"  {w:34s} final {sc['final']:.2f}  passes {sc['passes']:5.2f}  by k "
+                    + " ".join(f"{v:.2f}" for v in sc["by_k"].values()))
+            if split == "held-out sequences":
+                for w in pols:
+                    sig_recs.setdefault(w, []).extend(got[w][1])
+                pick = [i for i, t in enumerate(tasks) if t["k"] >= 3][:: max(1, len(tasks) // 6)][:4]
+                traces += [self.trace(tasks[i], got[w][1][i], w) for i in pick for w in ("adaptive + check", "verbal")]
+            dump()
+        say("3. compositions")
+        for name, tasks in comps.items():
+            got = self.ways(tasks, pols, lens=True)
+            self.res["compositions"][name] = {w: dict(final=sc["final"], passes=sc["passes"], route_use=sc["route_use"])
+                                              for w, (sc, _) in got.items()}
+            for w in pols:
+                sig_recs.setdefault(w, []).extend(got[w][1])
+            traces += [self.trace(tasks[0], got[w][1][0], w) for w in ("adaptive + check", "soft")]
+            say(f"  {name:18s} " + "  ".join(f"{w}:{sc['final']:.2f}" for w, (sc, _) in got.items()))
+        self.res["signals"] = self.signals(sig_recs)
+        for w, v in self.res["signals"].items():
+            say(f"  signals {w:18s} this step p1 {v['this_step']['p1']}, commit {v['this_step']['early commit']}; "
+                f"next step p1 {v['next_step']['p1']}, commit {v['next_step']['early commit']}")
+        self.res["traces"] = traces
+        self.res["lexicon_passes"] = self.m.lexicon_passes
+        dump()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", default=L.MODEL)
+    ap.add_argument("--revision", default=L.REVISION)
+    ap.add_argument("--kmax", type=int, default=6)
+    ap.add_argument("--per-k", type=int, default=6)
+    ap.add_argument("--his", default="0.5,0.7,0.9,1.01", help="snap thresholds to try (1.01 = never snap)")
+    ap.add_argument("--los", default="0,0.15,0.3,0.5", help="verbal thresholds to try (0 = never verbal)")
+    ap.add_argument("--floors", default="0.2,0.4", help="check floors to try")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--tiny", action="store_true")
+    ap.add_argument("--out", default=os.path.join(HERE, "runs"))
+    a = ap.parse_args(argv)
+    a.his = [float(x) for x in a.his.split(",")]
+    a.los = [float(x) for x in a.los.split(",")]
+    a.floors = [float(x) for x in a.floors.split(",") if x.strip()]
+    began = time.time()
+    if a.tiny:
+        lm = L.tiny()
+        a.kmax, a.per_k, a.his, a.los, a.floors = 3, 1, [0.5, 1.01], [0.0, 0.3], [0.2]
+    else:
+        say(f"loading {a.model} ...")
+        lm = L.load(a.model, a.revision)
+    folder = os.path.join(a.out, time.strftime("%Y%m%d-%H%M%S") + ("_tiny" if a.tiny else ""))
+    os.makedirs(folder, exist_ok=True)
+    d = Duel(Machine(lm, seed=a.seed), a)
+    d.res["settings"] = dict(vars(a))
+
+    def dump():
+        d.res["minutes"] = round((time.time() - began) / 60, 1)
+        with open(os.path.join(folder, "duel.json"), "w", encoding="utf-8") as f:
+            json.dump(clean(d.res), f, indent=1, ensure_ascii=False)
+    say(f"{lm.n} blocks; writing to {folder}")
+    d.go(dump)
+    dump()
+    import page
+    page.write(clean(d.res), os.path.join(folder, "duel.html"))
+    say(f"done in {d.res['minutes']} min. Open {os.path.join(folder, 'duel.html')}")
+    return folder
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="replace")
+    main()
+
+
+========================================
+FILE: lm.py
+========================================
+"""A frozen Qwen with three handles: read the state at a block, add to the state at a block, and patch a block's
+MLP weights (reversibly)."""
+import contextlib
+import re
+import zlib
+
+import numpy as np
+import torch
+
+MODEL = "Qwen/Qwen3-1.7B"
+REVISION = "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
+
+
+def _hs(o):
+    return o[0] if isinstance(o, (tuple, list)) else o
+
+
+class Lm:
+    def __init__(self, model, tok, device):
+        self.model, self.tok, self.dev = model.eval(), tok, device
+        self.layers = model.model.layers
+        self.n = len(self.layers)
+        self.d = model.config.hidden_size
+        self.dtype = next(model.parameters()).dtype
+
+    def enc(self, text):
+        return list(self.tok.encode(text, add_special_tokens=False))
+
+    def first(self, answer):
+        """The first token of " answer": what counts as the model giving that answer."""
+        return self.enc(" " + answer.strip())[0]
+
+    def word(self, i):
+        return self.tok.decode([int(i)])
+
+    def _groups(self, texts):
+        ids = [self.enc(t) for t in texts]
+        by = {}
+        for i, s in enumerate(ids):
+            by.setdefault(len(s), []).append(i)
+        return ids, by
+
+    # ------------------------------------------------------------------ read
+    @torch.no_grad()
+    def states(self, texts, layers, batch=32):
+        """At the LAST position of each text, for each block l in layers:
+            "in"  [n, d] the MLP's input (after the block's attention and its norm): what a weight patch can read
+            "out" [n, d] the residual stream after the block: what an added operation changes
+        """
+        ids, by = self._groups(texts)
+        res = {l: {"in": np.zeros((len(texts), self.d), np.float32),
+                   "out": np.zeros((len(texts), self.d), np.float32)} for l in layers}
+        got = {}
+        hooks = []
+        for l in layers:
+            hooks.append(self.layers[l].mlp.register_forward_pre_hook(
+                lambda m, a, l=l: got.__setitem__(("in", l), a[0][:, -1].float().cpu())))
+            hooks.append(self.layers[l].register_forward_hook(
+                lambda m, a, o, l=l: got.__setitem__(("out", l), _hs(o)[:, -1].float().cpu())))
+        top = max(layers)
+        try:
+            for rows in by.values():
+                for s in range(0, len(rows), batch):
+                    part = rows[s:s + batch]
+                    x = torch.tensor([ids[i] for i in part], device=self.dev)
+                    self.model.model(input_ids=x, use_cache=False)
+                    for l in layers:
+                        res[l]["in"][part] = got[("in", l)].numpy()
+                        res[l]["out"][part] = got[("out", l)].numpy()
+        finally:
+            for h in hooks:
+                h.remove()
+        return res
+
+    @torch.no_grad()
+    def states_all(self, texts, layer):
+        """The MLP input of block `layer` at EVERY position of each text, stacked. [sum of lengths, d]"""
+        rows, got = [], {}
+        h = self.layers[layer].mlp.register_forward_pre_hook(lambda m, a: got.__setitem__("x", a[0][0].float().cpu()))
+        try:
+            for t in texts:
+                self.model.model(input_ids=torch.tensor([self.enc(t)], device=self.dev), use_cache=False)
+                rows.append(got["x"].numpy())
+        finally:
+            h.remove()
+        return np.concatenate(rows)
+
+    # ------------------------------------------------------------------ answer, optionally with an added operation
+    @torch.no_grad()
+    def answer(self, texts, targets, layer=None, delta=None, batch=32, k=3):
+        """Next token after each text. targets: token ids. delta [n, d]: added to the residual stream after
+        `layer` at the last position. -> dict(hit [n] bool, logp [n] of the target, top [n] best token ids,
+        tops: k best (word, p))."""
+        ids, by = self._groups(texts)
+        n = len(texts)
+        hit, logp, top = np.zeros(n, bool), np.zeros(n, np.float32), np.zeros(n, np.int64)
+        tops = [None] * n
+        cur = {}
+        hook = None
+        if delta is not None:
+            D = np.asarray(delta, np.float32)
+
+            def add(m, a, o):
+                h = _hs(o).clone()
+                h[:, -1] += cur["d"]
+                return (h,) + tuple(o[1:]) if isinstance(o, tuple) else h
+            hook = self.layers[layer].register_forward_hook(add)
+        try:
+            for rows in by.values():
+                for s in range(0, len(rows), batch):
+                    part = rows[s:s + batch]
+                    if hook is not None:
+                        cur["d"] = torch.as_tensor(D[part], device=self.dev, dtype=self.dtype)
+                    x = torch.tensor([ids[i] for i in part], device=self.dev)
+                    h = self.model.model(input_ids=x, use_cache=False).last_hidden_state[:, -1]
+                    lp = torch.log_softmax(self.model.lm_head(h).float(), -1)
+                    t = torch.as_tensor([targets[i] for i in part], device=self.dev)
+                    best = lp.argmax(-1)
+                    v, ix = lp.topk(k, -1)
+                    for j, i in enumerate(part):
+                        hit[i] = bool(best[j] == t[j])
+                        logp[i] = float(lp[j, t[j]])
+                        top[i] = int(best[j])
+                        tops[i] = [(self.word(a).strip(), round(float(np.exp(b)), 3))
+                                   for a, b in zip(ix[j].tolist(), v[j].tolist())]
+        finally:
+            if hook is not None:
+                hook.remove()
+        return dict(hit=hit, logp=logp, top=top, tops=tops)
+
+    @torch.no_grad()
+    def all_logp(self, texts):
+        """Next-token log-probabilities at every position. list of [T, V] float32 cpu tensors."""
+        out = []
+        for t in texts:
+            x = torch.tensor([self.enc(t)], device=self.dev)
+            h = self.model.model(input_ids=x, use_cache=False).last_hidden_state[0]
+            out.append(torch.log_softmax(self.model.lm_head(h).float(), -1).cpu())
+        return out
+
+    # ------------------------------------------------------------------ weights
+    def mlp(self, layer):
+        return self.layers[layer].mlp
+
+    @torch.no_grad()
+    def gate(self, layer, X):
+        """The MLP's gate activations silu(W_gate x) for normed inputs X [n, d]. -> [n, m] numpy"""
+        m = self.mlp(layer)
+        out = []
+        for s in range(0, len(X), 256):
+            x = torch.as_tensor(X[s:s + 256], device=self.dev, dtype=self.dtype)
+            out.append(m.act_fn(m.gate_proj(x)).float().cpu().numpy())
+        return np.concatenate(out)
+
+    def down(self, layer):
+        return self.mlp(layer).down_proj.weight.detach().float().cpu().numpy()       # [d, m]
+
+    @contextlib.contextmanager
+    def patched(self, layer, dW):
+        """W_up of block `layer` += dW [m, d] inside the block, then put back exactly as it was."""
+        w = self.mlp(layer).up_proj.weight
+        keep = w.detach().clone()
+        try:
+            with torch.no_grad():
+                w.add_(torch.as_tensor(dW, device=w.device, dtype=w.dtype))
+            yield
+        finally:
+            with torch.no_grad():
+                w.copy_(keep)
+
+
+    @contextlib.contextmanager
+    def library(self, patches):
+        """Several patches at once: {block: dW}. Patches on one block add up exactly (the up path is linear)."""
+        with contextlib.ExitStack() as st:
+            for b, dW in patches.items():
+                st.enter_context(self.patched(int(b), dW))
+            yield
+
+    @torch.no_grad()
+    def say(self, texts, n=5):
+        """Greedy continuation of each text, n tokens, cut at the first newline."""
+        ids, by = self._groups(texts)
+        out = [""] * len(texts)
+        pad = getattr(self.tok, "eos_token_id", None) or 0
+        for rows in by.values():
+            x = torch.tensor([ids[i] for i in rows], device=self.dev)
+            g = self.model.generate(input_ids=x, attention_mask=torch.ones_like(x), max_new_tokens=n,
+                                    do_sample=False, pad_token_id=pad)
+            for j, i in enumerate(rows):
+                out[i] = self.tok.decode(g[j, x.shape[1]:].tolist(), skip_special_tokens=True)
+        return out
+
+
+def first_word(text):
+    """The first word of a continuation: what the model 'said' as an intermediate answer."""
+    w = re.findall(r"[A-Za-zÀ-ÿ'-]+", text.split("\n")[0])
+    return w[0] if w else ""
+
+
+def load(model_id=MODEL, revision=REVISION, device="auto", dtype="float32"):
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    dt = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}[dtype]
+    kw = {} if revision in (None, "", "none") else {"revision": revision}
+    tok = AutoTokenizer.from_pretrained(model_id, **kw)
+    try:
+        model = AutoModelForCausalLM.from_pretrained(model_id, dtype=dt, **kw)
+    except TypeError:
+        model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=dt, **kw)
+    return Lm(model.to(device), tok, device)
+
+
+def tiny(vocab=3000, hidden=64, layers=12, seed=0):
+    """A random tiny Qwen3 with a word-hash tokenizer: plumbing only, its numbers mean nothing."""
+    from transformers import Qwen3Config, Qwen3ForCausalLM
+
+    class Tok:
+        def encode(self, text, add_special_tokens=False):
+            return [1 + zlib.crc32(p.encode()) % (vocab - 1) for p in re.findall(r"\s*\S+", text)]
+
+        def decode(self, ids, skip_special_tokens=False):
+            return "".join(f" t{int(i)}" for i in ids)
+
+    torch.manual_seed(seed)
+    cfg = Qwen3Config(vocab_size=vocab, hidden_size=hidden, intermediate_size=2 * hidden, num_hidden_layers=layers,
+                      num_attention_heads=4, num_key_value_heads=2, head_dim=hidden // 4)
+    return Lm(Qwen3ForCausalLM(cfg), Tok(), "cpu")
+
+
+========================================
+FILE: machine.py
+========================================
+"""The Thought Machine: a frozen Qwen that thinks in steps, handing each step's result to the next one either as a
+word it reads again or as a state written straight into the next step's input.
+
+A step is one operation taught in context and named by a made-up word (zorp = opposite, blick = capital, vurn =
+female, vlorb = past, plim = young, drask = kind, plunk = next): five examples, then "Word: <x>\\n<cue>:". The
+first step reads the start word. Every later step gets the previous result through one of three routes:
+
+    verbal   the previous answer, finished into a whole word (extra forward passes) and read again as text
+    snap     the previous top token's own state, written into a neutral slot after block 8 (one canonical meaning)
+    soft     the probability-weighted mixture of the top-4 tokens' slot states (keeps the alternatives alive)
+
+The routes come from ComputationalPathAtlas: snap was best on the sequences it had seen, soft 4 on held-out ones,
+text on two of the compositions, and the top token's probability (p1) was the one signal that told ahead of time
+whether the next step would go right (AUC ~0.73). So the machine can route:
+
+    adaptive   p1 >= hi: snap;  lo <= p1 < hi: soft;  p1 < lo: verbal
+    + check    after a written (latent) hand-off, if the new step's p1 < floor, run that step again from the
+               spoken word and keep whichever is more confident (the extra passes are counted)
+
+Every forward pass is counted. A step can also be watched block by block (the logit lens: what the model would say
+if it had to answer at block l), and the "commit block" is the first block from which that answer never changes.
+"""
+import math
+
+import numpy as np
+import torch
+
+import data as Dt
+
+ROUTES = ("verbal", "snap", "soft")
+NEUTRALS = (" thing", " something", " stuff")
+
+
+def _hs(o):
+    return o[0] if isinstance(o, (tuple, list)) else o
+
+
+def cue_of(op):
+    return Dt.NEXT_CUE if op == "next" else Dt.CUES[op]
+
+
+def family_of(word):
+    for f, (items, _) in Dt.SEQUENCES.items():
+        if word in items:
+            return f
+    return None
+
+
+def answers_for(start, ops):
+    """The right answer after each step, as far as the data knows (None where it does not)."""
+    out, cur = [], [start]
+    for op in ops:
+        nxt = []
+        for w in cur:
+            if op == "next":
+                f = family_of(w)
+                a = Dt.step(f, w, 1) if f else None
+                if a:
+                    nxt.append(a)
+            else:
+                nxt += [b for a, b, _ in Dt.R[op] if a.lower() == w.lower()]
+        cur = list(dict.fromkeys(nxt))
+        out.append(cur or None)
+        if not cur:
+            out += [None] * (len(ops) - len(out))
+            break
+    return out
+
+
+class Machine:
+    def __init__(self, lm, seed=0, soft_k=4, keep=16):
+        self.lm, self.soft_k, self.keep = lm, soft_k, keep
+        self.read = min(8, lm.n - 2)
+        self.rng = np.random.default_rng(seed)
+        self.neutral_id = lm.enc(next((w for w in NEUTRALS if len(lm.enc(w)) == 1), " thing"))[0]
+        self._ws = {}
+        self.lexicon_passes = 0
+
+    # ------------------------------------------------------------------ frames
+    def ids(self, before, after, word=None):
+        b, a_ = self.lm.enc(before), self.lm.enc(after)
+        if word is None:
+            return b + [self.neutral_id] + a_, len(b)
+        return b + self.lm.enc(" " + word.strip()) + a_, None
+
+    def frame(self, cue, demos, word=None):
+        before = "".join(f"Word: {x}\n{cue}: {y}\n\n" for x, y in demos) + "Word:"
+        return self.ids(before, f"\n{cue}:", word)
+
+    def demos(self, op, word, k=5, family=None):
+        """Five examples of op that do not contain the word (for next: from other sequences than the word's)."""
+        if op == "next":
+            fam = family or family_of(word)
+            pool = [(x, Dt.step(o, x, 1)) for o in Dt.SEQUENCES if o != fam for x in Dt.SEQUENCES[o][0]
+                    if Dt.step(o, x, 1)]
+        else:
+            pool = [(a, b) for a, b, _ in Dt.R[op] if a.lower() != str(word).lower() and b.lower() != str(word).lower()]
+        return [pool[i] for i in self.rng.choice(len(pool), size=min(k, len(pool)), replace=False)]
+
+    def task(self, start, ops, answers=None, family=None):
+        """A program: start word, then ops. Demos are drawn once here, so every route sees the same examples."""
+        family = family or family_of(start)
+        ans = answers if answers is not None else answers_for(start, ops)
+        return dict(start=start, family=family,
+                    steps=[dict(op=op, cue=cue_of(op), demos=self.demos(op, start, family=family),
+                                answers=ans[s] if ans and s < len(ans) else None) for s, op in enumerate(ops)])
+
+    # ------------------------------------------------------------------ one batched forward pass
+    @torch.no_grad()
+    def run(self, rows, writes=None, read=(), lens=False, batch=32):
+        """rows: [(ids, slot)]. writes: per row a vector for the slot after block self.read, or None.
+        -> dict(ids [n, keep], lp [n, keep], entropy [n], states {block: [n, d]}, and with lens: lens_top [n, L],
+        lens_p [n, L] (the lens's own top probability), lens_final [n, L] (probability of the final answer token),
+        commit [n])"""
+        lm, keep = self.lm, self.keep
+        n, L = len(rows), lm.n
+        out = dict(ids=np.zeros((n, keep), np.int64), lp=np.zeros((n, keep), np.float32),
+                   entropy=np.zeros(n, np.float32), states={l: np.zeros((n, lm.d), np.float32) for l in read})
+        if lens:
+            out.update(lens_top=np.zeros((n, L), np.int64), lens_p=np.zeros((n, L), np.float32),
+                       lens_final=np.zeros((n, L), np.float32), commit=np.zeros(n, np.int64))
+        by = {}
+        for i, (x, _) in enumerate(rows):
+            by.setdefault(len(x), []).append(i)
+        cur, got = {}, {}
+
+        def put(m, i, o):
+            if not cur.get("w"):
+                return None
+            h = _hs(o).clone()
+            for j, pos, v in cur["w"]:
+                h[j, pos] = v
+            return (h,) + tuple(o[1:]) if isinstance(o, tuple) else h
+        hooks = [lm.layers[self.read].register_forward_hook(put)]
+        want = sorted(set(read) | (set(range(L)) if lens else set()))
+        for l in want:
+            hooks.append(lm.layers[l].register_forward_hook(lambda m, i, o, l=l: got.__setitem__(l, _hs(o)[:, -1])))
+        norm, head = lm.model.model.norm, lm.model.lm_head
+        try:
+            for part_all in by.values():
+                for s in range(0, len(part_all), batch):
+                    part = part_all[s:s + batch]
+                    cur["w"] = [(j, rows[i][1], torch.as_tensor(writes[i], device=lm.dev, dtype=lm.dtype))
+                                for j, i in enumerate(part) if writes is not None and writes[i] is not None]
+                    x = torch.tensor([rows[i][0] for i in part], device=lm.dev)
+                    h = lm.model.model(input_ids=x, use_cache=False).last_hidden_state[:, -1]
+                    lp = torch.log_softmax(head(h).float(), -1)
+                    v, ix = lp.topk(keep, -1)
+                    out["ids"][part], out["lp"][part] = ix.cpu().numpy(), v.cpu().numpy()
+                    out["entropy"][part] = (-(lp.exp() * lp).sum(-1)).cpu().numpy()
+                    for l in read:
+                        out["states"][l][part] = got[l].float().cpu().numpy()
+                    if lens:
+                        fin = ix[:, :1]
+                        for l in range(L):
+                            ll = torch.log_softmax(head(norm(got[l])).float(), -1)
+                            pv, pi = ll.max(-1)
+                            out["lens_top"][part, l] = pi.cpu().numpy()
+                            out["lens_p"][part, l] = pv.exp().cpu().numpy()
+                            out["lens_final"][part, l] = ll.gather(1, fin)[:, 0].exp().cpu().numpy()
+        finally:
+            for hk in hooks:
+                hk.remove()
+            cur.clear()
+        if lens:
+            for j in range(n):
+                same = out["lens_top"][j] == out["ids"][j, 0]
+                c = L - 1
+                while c > 0 and same[c - 1]:
+                    c -= 1
+                out["commit"][j] = c
+        return out
+
+    # ------------------------------------------------------------------ words and their states
+    def tok(self, i):
+        return self.lm.word(int(i)).strip() or "thing"
+
+    def hit(self, top, answers):
+        answers = [x for x in (answers or []) if x]
+        return bool(answers) and int(top) in {self.lm.first(x) for x in answers}
+
+    def word_states(self, words):
+        """A word's state after block self.read at its last token in "Word: <word>" (the lexicon the latent routes
+        write from). Each new word costs one forward pass, counted in self.lexicon_passes."""
+        new = [w for w in dict.fromkeys(words) if w not in self._ws]
+        if new:
+            r = self.run([self.ids("Word:", "", w) for w in new], read=[self.read])
+            self.lexicon_passes += len(new)
+            for w, s in zip(new, r["states"][self.read]):
+                self._ws[w] = s
+        return np.stack([self._ws[w] for w in words])
+
+    def mix(self, ids, lp, k):
+        p = np.exp(lp[:k] - lp[:k].max())
+        p /= p.sum()
+        words = [self.tok(t) for t in ids[:k]]
+        return (p[:, None] * self.word_states(words)).sum(0), [(w, round(float(q), 3)) for w, q in zip(words, p)]
+
+    @torch.no_grad()
+    def finish(self, rows, writes, first_ids, max_extra=3):
+        """Greedy continuation of each row's first answer token into a whole word: stops at a token that starts with
+        whitespace or is not a letter. The slot writes stay in place. -> (words, extra passes per row)"""
+        n = len(rows)
+        toks = [[int(t)] for t in first_ids]
+        done, extra = [False] * n, [0] * n
+        for _ in range(max_extra):
+            act = [i for i in range(n) if not done[i]]
+            if not act:
+                break
+            r = self.run([(rows[i][0] + toks[i], rows[i][1]) for i in act],
+                         writes=[writes[i] for i in act] if writes is not None else None)
+            for j, i in enumerate(act):
+                extra[i] += 1
+                t = int(r["ids"][j, 0])
+                s = self.lm.word(t)
+                if not s or s[0].isspace() or not s.strip().isalpha():
+                    done[i] = True
+                else:
+                    toks[i].append(t)
+        words = []
+        for t in toks:
+            w = self.lm.tok.decode(t).strip()
+            words.append(w or self.tok(t[0]))
+        return words, extra
+
+    # ------------------------------------------------------------------ the chain
+    @staticmethod
+    def decide(policy, p1):
+        route = policy["route"]
+        if route in ROUTES:
+            return route, f"always {route}"
+        hi, lo = policy.get("hi", 0.7), policy.get("lo", 0.2)
+        if p1 >= hi:
+            return "snap", f"p1 {p1:.2f} >= {hi:g}: commit to the top token"
+        if p1 >= lo:
+            return "soft", f"{lo:g} <= p1 {p1:.2f} < {hi:g}: keep the top few alive"
+        return "verbal", f"p1 {p1:.2f} < {lo:g}: say it and read it again"
+
+    def chain(self, tasks, policy, lens=False, on_step=None):
+        """Run every task's steps, batched across tasks. policy: dict(route = verbal | snap | soft | adaptive,
+        hi, lo, floor (None = no check)). -> per task a list of step records; record["passes"] is cumulative."""
+        n = len(tasks)
+        recs = [[] for _ in range(n)]
+        prev = [None] * n                    # dict(row, write, ids, lp, p1, word)
+        passes = [0] * n
+        floor = policy.get("floor") if policy["route"] == "adaptive" else None
+        smax = max(len(t["steps"]) for t in tasks)
+        for s in range(smax):
+            act = [i for i in range(n) if len(tasks[i]["steps"]) > s]
+            routes, reasons = {}, {}
+            for i in act:
+                if s == 0:
+                    routes[i], reasons[i] = "start", "the start word, read as text"
+                else:
+                    routes[i], reasons[i] = self.decide(policy, prev[i]["p1"])
+            self._ensure_words([i for i in act if routes[i] == "verbal"], prev, passes)
+            rows, writes, inputs = self._inputs(tasks, act, s, routes, prev)
+            r = self.run(rows, writes=writes, lens=lens)
+            for i in act:
+                passes[i] += 1
+            out = {i: self._record(tasks[i], s, r, j, routes[i], reasons[i], inputs[j], lens) for j, i in enumerate(act)}
+            # the check: a written hand-off that left the step unsure is redone from the spoken word
+            if floor is not None and s > 0:
+                redo = [i for i in act if routes[i] in ("snap", "soft") and out[i]["p1"] < floor]
+                if redo:
+                    self._ensure_words(redo, prev, passes)
+                    rr = {i: "verbal" for i in redo}
+                    rows2, writes2, inputs2 = self._inputs(tasks, redo, s, rr, prev)
+                    r2 = self.run(rows2, writes=writes2, lens=lens)
+                    for j, i in enumerate(redo):
+                        passes[i] += 1
+                        alt = self._record(tasks[i], s, r2, j, "verbal",
+                                           f"checked: {routes[i]} gave p1 {out[i]['p1']:.2f} < {floor:g}", inputs2[j], lens)
+                        if alt["p1"] > out[i]["p1"]:
+                            alt["checked"] = f"redone from the word: p1 {out[i]['p1']:.2f} -> {alt['p1']:.2f}, kept"
+                            out[i] = alt
+                            rows[act.index(i)], writes[act.index(i)] = rows2[j], writes2[j]
+                        else:
+                            out[i]["checked"] = f"redone from the word: p1 {alt['p1']:.2f}, not better, kept {routes[i]}"
+            for j, i in enumerate(act):
+                rec = out[i]
+                rec["passes"] = passes[i]
+                recs[i].append(rec)
+                prev[i] = dict(row=rows[j], write=writes[j], ids=rec["_ids"], lp=rec["_lp"], p1=rec["p1"], word=None)
+                if on_step:
+                    on_step(i, s, rec)
+        return recs
+
+    def _ensure_words(self, idx, prev, passes):
+        need = [i for i in idx if prev[i]["word"] is None]
+        if not need:
+            return
+        words, extra = self.finish([prev[i]["row"] for i in need], [prev[i]["write"] for i in need],
+                                   [prev[i]["ids"][0] for i in need])
+        for i, w, e in zip(need, words, extra):
+            prev[i]["word"] = w
+            passes[i] += e
+
+    def _inputs(self, tasks, act, s, routes, prev):
+        rows, writes, inputs = [], [], []
+        for i in act:
+            st = tasks[i]["steps"][s]
+            rt = routes[i]
+            if rt in ("start", "verbal"):
+                w = tasks[i]["start"] if rt == "start" else prev[i]["word"]
+                rows.append(self.frame(st["cue"], st["demos"], w))
+                writes.append(None)
+                inputs.append(dict(kind="text", word=w))
+            else:
+                k = 1 if rt == "snap" else self.soft_k
+                v, m = self.mix(prev[i]["ids"], prev[i]["lp"], k)
+                rows.append(self.frame(st["cue"], st["demos"], None))
+                writes.append(v.astype(np.float32))
+                inputs.append(dict(kind=rt, mix=m))
+        return rows, writes, inputs
+
+    def _record(self, task, s, r, j, route, reason, inp, lens):
+        st = task["steps"][s]
+        lp = r["lp"][j]
+        top = int(r["ids"][j, 0])
+        rec = dict(step=s + 1, op=st["op"], cue=st["cue"], route=route, reason=reason, input=inp,
+                   top=[(self.tok(t), round(float(math.exp(v)), 3)) for t, v in zip(r["ids"][j][:5], lp[:5])],
+                   top_id=top, p1=float(math.exp(lp[0])), margin=float(lp[0] - lp[1]),
+                   entropy=float(r["entropy"][j]), answers=st["answers"],
+                   right=self.hit(top, st["answers"]) if st["answers"] else None,
+                   _ids=r["ids"][j].copy(), _lp=lp.copy())
+        if lens:
+            rec["commit"] = int(r["commit"][j])
+            rec["lens"] = [(self.tok(a), round(float(b), 3), round(float(c), 3))
+                           for a, b, c in zip(r["lens_top"][j], r["lens_p"][j], r["lens_final"][j])]
+        return rec
+
+    # ------------------------------------------------------------------ baselines that do not hand anything off
+    def aloud(self, tasks):
+        """Think aloud in one context: the examples of every op in the program, then the start word, then each
+        step's answer written out as a word and the next cue: "Word: Monday\\nplunk: Tuesday\\nplunk:".
+        -> per task list of dict(word, right, passes)"""
+        n = len(tasks)
+        ctx = []
+        for t in tasks:
+            seen, demo = set(), ""
+            for st in t["steps"]:
+                if st["op"] not in seen:
+                    seen.add(st["op"])
+                    demo += "".join(f"Word: {x}\n{st['cue']}: {y}\n\n" for x, y in st["demos"])
+            ctx.append(demo + f"Word: {t['start']}\n")
+        recs = [[] for _ in range(n)]
+        passes = [0] * n
+        smax = max(len(t["steps"]) for t in tasks)
+        for s in range(smax):
+            act = [i for i in range(n) if len(tasks[i]["steps"]) > s]
+            rows = [(self.lm.enc(ctx[i] + tasks[i]["steps"][s]["cue"] + ":"), None) for i in act]
+            r = self.run(rows)
+            words, extra = self.finish(rows, None, [r["ids"][j, 0] for j in range(len(act))])
+            for j, i in enumerate(act):
+                st = tasks[i]["steps"][s]
+                passes[i] += 1 + extra[j]
+                top = int(r["ids"][j, 0])
+                recs[i].append(dict(word=words[j], p1=float(math.exp(r["lp"][j, 0])), passes=passes[i],
+                                    right=self.hit(top, st["answers"]) if st["answers"] else None))
+                ctx[i] += f"{st['cue']}: {words[j]}\n"
+        return recs
+
+    def one_pass(self, prompts, answers):
+        """One forward pass per task: the whole question in one prompt. -> list of bool"""
+        r = self.run([(self.lm.enc(p), None) for p in prompts])
+        return [self.hit(t, a) for t, a in zip(r["ids"][:, 0], answers)]
+
+
+def clean(o):
+    if isinstance(o, dict):
+        return {str(k): clean(v) for k, v in o.items() if not str(k).startswith("_")}
+    if isinstance(o, (list, tuple)):
+        return [clean(v) for v in o]
+    if isinstance(o, (np.integer,)):
+        return int(o)
+    if isinstance(o, (np.floating,)):
+        return float(o)
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    return o
+
+
+========================================
+FILE: page.py
+========================================
+"""The duel as one self-contained HTML page (open it straight from the folder, no server needed)."""
+import json
+import os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def html(res, title="Thought Machine duel"):
+    css = open(os.path.join(HERE, "web", "style.css"), encoding="utf-8").read()
+    js = open(os.path.join(HERE, "web", "duel.js"), encoding="utf-8").read()
+    data = json.dumps(res, ensure_ascii=False).replace("</", "<\\/")
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title><style>{css}</style></head>
+<body><header><h1>{title}</h1><span class="meta">every way of thinking the same tasks through, every forward pass counted</span></header>
+<main id="duel"></main>
+<script>{js}</script>
+<script>const R = {data}; document.getElementById("duel").innerHTML = renderDuel(R);</script>
+</body></html>"""
+
+
+def write(res, path):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(html(res))
+
+
+========================================
+FILE: requirements.txt
+========================================
+torch
+transformers>=4.51
+numpy
+matplotlib
+accelerate
+
+
+========================================
+FILE: serve.py
+========================================
+"""The Thought Machine, live: a frozen Qwen thinking in steps in your browser.
+
+    python serve.py              loads Qwen3-1.7B, then open http://localhost:8765
+    python serve.py --tiny       random tiny model, plumbing only
+
+Think: give a start word and a program (next next next, female then young, ...), pick how each step hands its
+result to the next, and watch every step arrive: the top answers, p1, the logit lens over all blocks, the commit
+block, and the hand-off the machine chose and why. Compare: the same program, the same examples, every way at once.
+Duel: the latest duel.py report.
+"""
+import argparse
+import glob
+import json
+import os
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import data as Dt
+import lm as L
+import page
+from machine import ROUTES, Machine, clean, cue_of
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OPS = ["next", "opposite", "capital", "female", "past", "young", "kind"]
+PRESETS = [("Monday", ["next"] * 4), ("summer", ["next"] * 3), ("Mars", ["next"] * 2), ("bull", ["female", "young"]),
+           ("buy", ["opposite", "past"]), ("France", ["capital", "kind"]), ("hot", ["opposite", "opposite"]),
+           ("go", ["past", "opposite"])]
+
+
+class State:
+    m = None
+    lock = threading.Lock()
+    tiny = False
+    model = ""
+
+
+def latest_duel():
+    runs = sorted(glob.glob(os.path.join(HERE, "runs", "*", "duel.json")))
+    if not State.tiny:
+        runs = [r for r in runs if "_tiny" not in r]
+    if not runs:
+        return None, None
+    with open(runs[-1], encoding="utf-8") as f:
+        return json.load(f), os.path.basename(os.path.dirname(runs[-1]))
+
+
+def defaults():
+    d, _ = latest_duel()
+    c = (d or {}).get("calibration", {}).get("check")
+    if c:
+        return dict(hi=c["hi"], lo=c["lo"], floor=c["floor"], source="chosen by the latest duel")
+    return dict(hi=0.7, lo=0.2, floor=0.3, source="untuned defaults (run duel.py to choose them)")
+
+
+def policy_from(q):
+    route = q.get("route", "adaptive + check")
+    if route in ROUTES:
+        return dict(route=route)
+    pol = dict(route="adaptive", hi=float(q.get("hi", 0.7)), lo=float(q.get("lo", 0.2)), floor=None)
+    if route == "adaptive + check":
+        pol["floor"] = float(q.get("floor", 0.3))
+    return pol
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def send(self, code, body, ctype):
+        b = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(b)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(b)
+
+    def file(self, name, ctype):
+        with open(os.path.join(HERE, "web", name), encoding="utf-8") as f:
+            self.send(200, f.read(), ctype)
+
+    def sse_start(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def sse(self, event, data):
+        self.wfile.write(f"event: {event}\ndata: {json.dumps(clean(data), ensure_ascii=False)}\n\n".encode("utf-8"))
+        self.wfile.flush()
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[-1] for k, v in urllib.parse.parse_qs(u.query).items()}
+        try:
+            if u.path == "/":
+                return self.file("index.html", "text/html; charset=utf-8")
+            if u.path in ("/style.css", "/duel.js"):
+                return self.file(u.path[1:], "text/css" if u.path.endswith("css") else "text/javascript")
+            if u.path == "/api/info":
+                d, folder = latest_duel()
+                words = sorted({w for f in Dt.SEQUENCES.values() for w in f[0]} | {a for p in Dt.R.values() for a, _, _ in p})
+                return self.send(200, json.dumps(dict(
+                    model=State.model, tiny=State.tiny, n_blocks=State.m.lm.n, read_block=State.m.read,
+                    ops={o: cue_of(o) for o in OPS}, presets=PRESETS, words=words, defaults=defaults(),
+                    duel=folder)), "application/json")
+            if u.path == "/api/duel":
+                d, folder = latest_duel()
+                return self.send(200 if d else 404, json.dumps(dict(folder=folder, duel=d)), "application/json")
+            if u.path == "/duel":
+                d, _ = latest_duel()
+                return self.send(200, page.html(d) if d else "No duel yet: run python duel.py", "text/html; charset=utf-8")
+            if u.path == "/api/think":
+                return self.think(q)
+            if u.path == "/api/compare":
+                return self.compare(q)
+            self.send(404, "not found", "text/plain")
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def program(self, q):
+        start = q.get("start", "").strip()
+        ops = [o for o in q.get("ops", "").split(",") if o]
+        bad = [o for o in ops if o not in OPS]
+        if not start or not ops or bad:
+            raise ValueError(f"need a start word and ops from {OPS}" + (f"; unknown: {bad}" if bad else ""))
+        return start, ops[:12]
+
+    def think(self, q):
+        self.sse_start()
+        try:
+            start, ops = self.program(q)
+            pol = policy_from(q)
+            with State.lock:
+                m = State.m
+                lex0 = m.lexicon_passes
+                task = m.task(start, ops)
+                self.sse("task", dict(start=start, policy=pol, steps=[dict(op=s["op"], cue=s["cue"], demos=s["demos"],
+                                                                         answers=s["answers"]) for s in task["steps"]]))
+                t0 = time.time()
+                recs = m.chain([task], pol, lens=True, on_step=lambda i, s, rec: self.sse("step", rec))
+                last = recs[0][-1]
+                self.sse("done", dict(passes=last["passes"], lexicon=m.lexicon_passes - lex0, right=last["right"],
+                                      answer=last["top"][0][0], seconds=round(time.time() - t0, 2)))
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            traceback.print_exc()
+            self.sse("fail", dict(error=str(e)))
+
+    def compare(self, q):
+        self.sse_start()
+        try:
+            start, ops = self.program(q)
+            hi, lo, floor = float(q.get("hi", 0.7)), float(q.get("lo", 0.2)), float(q.get("floor", 0.3))
+            ways = {"verbal": dict(route="verbal"), "snap": dict(route="snap"), "soft": dict(route="soft"),
+                    "adaptive": dict(route="adaptive", hi=hi, lo=lo, floor=None),
+                    "adaptive + check": dict(route="adaptive", hi=hi, lo=lo, floor=floor)}
+            with State.lock:
+                m = State.m
+                task = m.task(start, ops)
+                for way, pol in ways.items():
+                    rr = m.chain([task], pol)[0]
+                    self.sse("way", dict(way=way, answer=rr[-1]["top"][0][0], p1=rr[-1]["p1"], right=rr[-1]["right"],
+                                         passes=rr[-1]["passes"], path=[r["top"][0][0] for r in rr],
+                                         routes=[r["route"] for r in rr[1:]]))
+                rr = m.aloud([task])[0]
+                self.sse("way", dict(way="think aloud", answer=rr[-1]["word"], p1=rr[-1]["p1"], right=rr[-1]["right"],
+                                     passes=rr[-1]["passes"], path=[r["word"] for r in rr], routes=[]))
+            self.sse("done", {})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:
+            traceback.print_exc()
+            self.sse("fail", dict(error=str(e)))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--model", default=L.MODEL)
+    ap.add_argument("--revision", default=L.REVISION)
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--tiny", action="store_true")
+    a = ap.parse_args(argv)
+    State.tiny = a.tiny
+    if a.tiny:
+        lm, State.model = L.tiny(), "tiny random Qwen3 (plumbing only)"
+    else:
+        print(f"loading {a.model} ...", flush=True)
+        lm, State.model = L.load(a.model, a.revision), a.model
+    State.m = Machine(lm, seed=int(time.time()) % 100000)
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    print(f"Thought Machine at http://localhost:{a.port}  ({lm.n} blocks; Ctrl+C to stop)", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="replace")
+    main()
+
+
+========================================
+FILE: test_tm.py
+========================================
+"""Plumbing tests on a random tiny Qwen (numbers mean nothing; shapes, counting and bookkeeping must be right).
+    python -m unittest test_tm -v"""
+import unittest
+
+import numpy as np
+
+import lm as L
+from duel import auc
+from machine import Machine, answers_for
+
+
+class T(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = Machine(L.tiny(), seed=0)
+
+    def test_answers(self):
+        self.assertEqual(answers_for("Monday", ["next", "next"]), [["Tuesday"], ["Wednesday"]])
+        self.assertEqual(answers_for("bull", ["female", "young"]), [["cow"], ["calf"]])
+        self.assertEqual(answers_for("zzz", ["next"]), [None])
+
+    def test_decide(self):
+        p = dict(route="adaptive", hi=0.7, lo=0.2)
+        self.assertEqual(Machine.decide(p, 0.9)[0], "snap")
+        self.assertEqual(Machine.decide(p, 0.5)[0], "soft")
+        self.assertEqual(Machine.decide(p, 0.1)[0], "verbal")
+        self.assertEqual(Machine.decide(dict(route="soft"), 0.99)[0], "soft")
+
+    def test_commit_block_is_where_the_lens_stops_changing(self):
+        r = self.m.run([self.m.frame("plunk", [("one", "two")], "three")], lens=True)
+        top, c = r["ids"][0, 0], r["commit"][0]
+        self.assertEqual(r["lens_top"][0, -1], top)                 # the last block's lens IS the output
+        self.assertTrue((r["lens_top"][0, c:] == top).all())
+        if c > 0:
+            self.assertNotEqual(r["lens_top"][0, c - 1], top)
+
+    def test_write_changes_the_answer_distribution(self):
+        row = self.m.frame("plunk", [("one", "two")], None)
+        a = self.m.run([row])
+        b = self.m.run([row], writes=[np.ones(self.m.lm.d, np.float32) * 3])
+        self.assertFalse(np.allclose(a["lp"], b["lp"]))
+
+    def test_pass_counting(self):
+        t = [self.m.task("Monday", ["next"] * 3)]
+        for route, want in (("snap", 3), ("soft", 3)):
+            self.assertEqual(self.m.chain(t, dict(route=route))[0][-1]["passes"], want)
+        rr = self.m.chain(t, dict(route="verbal"))[0]
+        self.assertGreaterEqual(rr[-1]["passes"], 5)               # each spoken word costs at least one more pass
+        rr = self.m.chain(t, dict(route="adaptive", hi=2, lo=-1, floor=1.1))[0]   # always soft, always checked
+        self.assertTrue(all("checked" in r for r in rr[1:]))
+        self.assertGreaterEqual(rr[-1]["passes"], 3 + 2 * 2)
+
+    def test_same_task_same_examples(self):
+        t = self.m.task("bull", ["female", "young"])
+        a = self.m.chain([t], dict(route="snap"))[0][0]
+        b = self.m.chain([t], dict(route="verbal"))[0][0]
+        self.assertEqual(a["top_id"], b["top_id"])                  # step 1 does not depend on the route
+
+    def test_aloud_and_one_pass(self):
+        t = [self.m.task("Monday", ["next", "next"]), self.m.task("hot", ["opposite"])]
+        rr = self.m.aloud(t)
+        self.assertEqual([len(r) for r in rr], [2, 1])
+        self.assertEqual(len(self.m.one_pass(["Start: one\nSteps: 2\nAnswer:"], [["three"]])), 1)
+
+    def test_auc_ties(self):
+        self.assertEqual(auc([0.5] * 4, [1, 0, 1, 0]), 0.5)
+        self.assertEqual(auc([1, 2, 3, 4], [0, 0, 1, 1]), 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+========================================
+FILE: web\duel.js
+========================================
+// Shared renderers: one thinking step, a hand-off between steps, and the duel report.
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const f2 = x => (x === null || x === undefined) ? "–" : Number(x).toFixed(2);
+const pct = x => (x === null || x === undefined) ? "–" : Math.round(100 * x) + "%";
+const ROUTE_COLOR = {verbal: "var(--verbal)", snap: "var(--snap)", soft: "var(--soft)", text: "var(--start)", start: "var(--start)"};
+
+// The window where operations live (ComputationalPathAtlas, Qwen3-1.7B): blocks 17-19, the turn at 20.
+const WINDOW = [17, 18, 19];
+
+function handoffHTML(r) {
+  const inp = r.input || {};
+  let what = "";
+  if (inp.kind === "text") what = `reads <b>“${esc(inp.word)}”</b> as text`;
+  else if (inp.kind === "snap") what = `slot after block 8 ← state of <b>${esc(inp.mix[0][0])}</b>`;
+  else if (inp.kind === "soft") what = `slot after block 8 ← mixture <span class="mix">${inp.mix.map(([w, p]) => `<span>${esc(w)} ${f2(p)}</span>`).join("")}</span>`;
+  return `<div class="handoff"><span class="pill ${esc(r.route)}">${esc(r.route)}</span><span class="why">${esc(r.reason)}</span><div>${what}</div></div>`;
+}
+
+function lensHTML(r, nBlocks) {
+  if (!r.lens) return "";
+  const cols = `repeat(${nBlocks}, minmax(0, 1fr))`;
+  const showWin = nBlocks === 28;
+  const cells = r.lens.map(([w, p, pf], l) => {
+    const a = Math.round(100 * Math.min(1, pf));
+    const cls = ["cell", showWin && WINDOW.includes(l) ? "win" : "", l === r.commit ? "commit" : ""].join(" ");
+    const bg = `background-color: color-mix(in srgb, var(--accent) ${a}%, transparent)`;
+    return `<div class="${cls}" style="${bg}" title="block ${l}: lens says “${esc(w)}” (${f2(p)}); final answer ${f2(pf)}">${l >= r.commit ? esc(w).slice(0, 4) : ""}</div>`;
+  }).join("");
+  const axis = r.lens.map((_, l) => `<div>${l % 4 === 0 || l === nBlocks - 1 ? l : ""}</div>`).join("");
+  return `<div class="lens"><div class="cells" style="grid-template-columns:${cols}">${cells}</div>
+    <div class="axis" style="grid-template-columns:${cols}">${axis}</div>
+    ${r.step === 1 ? `<div class="cap">Logit lens: shade = probability of the final answer if the model had to speak at that block. Outlined: the commit block (${r.commit}), after which the answer never changes.${showWin ? " Tinted: blocks 17–19, where the atlas found the operations." : ""}</div>` : ""}</div>`;
+}
+
+function stepHTML(r, nBlocks) {
+  const v = r.right === true ? `<span class="verdict good">right</span>` : r.right === false
+    ? `<span class="verdict bad">wrong${r.answers ? " · wanted " + esc(r.answers.join(" / ")) : ""}</span>` : `<span class="verdict none">no answer key</span>`;
+  const tops = (r.top || []).map(([w, p]) => `<div class="w">${esc(w)}</div><div class="bar"><i style="width:${100 * p}%"></i></div><div class="num">${f2(p)}</div>`).join("");
+  const stats = [`p1 <b>${f2(r.p1)}</b>`];
+  if (r.entropy !== undefined) stats.push(`entropy <b>${f2(r.entropy)}</b>`);
+  if (r.commit !== undefined) stats.push(`commit block <b>${r.commit}</b>`);
+  if (r.passes !== undefined) stats.push(`forward passes so far <b>${r.passes}</b>`);
+  return `<div class="card"><div class="head"><b>Step ${r.step}: ${esc(r.op)}</b><span class="cue">${esc(r.cue)}</span>${v}</div>
+    <div class="tops">${tops}</div><div class="stats">${stats.join("")}</div>
+    ${r.checked ? `<div class="checked">${esc(r.checked)}</div>` : ""}${lensHTML(r, nBlocks)}</div>`;
+}
+
+function traceHTML(steps, nBlocks) {
+  return steps.map(r => handoffHTML(r) + stepHTML(r, nBlocks)).join("");
+}
+
+// ---------------------------------------------------------------- duel report
+function heat(x) {
+  if (x === null || x === undefined) return `<td class="heat">–</td>`;
+  return `<td class="heat" style="background: color-mix(in srgb, var(--accent) ${Math.round(70 * x)}%, transparent)">${f2(x)}</td>`;
+}
+
+function useBar(u) {
+  if (!u) return "";
+  return `<span class="use">${["snap", "soft", "verbal", "text"].filter(k => u[k]).map(k => `<i style="width:${100 * u[k]}%;background:${ROUTE_COLOR[k]}" title="${k} ${pct(u[k])}"></i>`).join("")}</span>`;
+}
+
+function splitTable(S) {
+  const ways = Object.keys(S);
+  const ks = Object.keys(S[ways[0]].by_k);
+  const rows = ways.map(w => {
+    const s = S[w];
+    return `<tr><td>${esc(w)}</td>${heat(s.final)}<td class="n">${f2(s.passes)}</td>${ks.map(k => heat(s.by_k[k])).join("")}
+      <td>${useBar(s.route_use)}</td><td class="n">${s.checks ? `${s.checks_kept}/${s.checks}` : ""}</td></tr>`;
+  }).join("");
+  return `<div class="scroll"><table><tr><th>way</th><th>right at the end</th><th>passes / task</th>${ks.map(k => `<th>k=${k}</th>`).join("")}
+    <th>hand-offs used</th><th>checks kept</th></tr>${rows}</table></div>`;
+}
+
+function renderDuel(R) {
+  const out = [];
+  out.push(`<p class="note">${R.n_blocks} blocks, slot written after block ${R.read_block}. ${R.minutes} min. Lexicon lookups (one pass per new word the latent routes write from, shared by all ways): ${R.lexicon_passes ?? "–"}.</p>`);
+  out.push(`<div class="legend"><span><i style="background:var(--snap)"></i>snap</span><span><i style="background:var(--soft)"></i>soft</span><span><i style="background:var(--verbal)"></i>verbal</span><span><i style="background:var(--start)"></i>text in one context</span></div>`);
+  const C = R.calibration;
+  if (C) {
+    out.push(`<h2>Thresholds, chosen on fit sequences only</h2><p class="note">adaptive: snap when p1 ≥ ${C.adaptive.hi}, soft when p1 ≥ ${C.adaptive.lo}, otherwise verbal (fit ${f2(C.adaptive.final)}, ${f2(C.adaptive.passes)} passes). adaptive + check: hi ${C.check.hi}, lo ${C.check.lo}, floor ${C.check.floor} (fit ${f2(C.check.final)}, ${f2(C.check.passes)} passes).</p>`);
+  }
+  for (const [split, S] of Object.entries(R.splits || {})) {
+    out.push(`<h2>${esc(split)}</h2>${splitTable(S)}`);
+  }
+  if (R.compositions && Object.keys(R.compositions).length) {
+    const names = Object.keys(R.compositions);
+    const ways = Object.keys(R.compositions[names[0]]);
+    const rows = ways.map(w => {
+      const vals = names.map(n => R.compositions[n][w] ? R.compositions[n][w].final : null);
+      const ps = names.map(n => R.compositions[n][w] ? R.compositions[n][w].passes : null).filter(x => x !== null);
+      const mean = vals.filter(x => x !== null);
+      return `<tr><td>${esc(w)}</td>${vals.map(heat).join("")}${heat(mean.length ? mean.reduce((a, b) => a + b) / mean.length : null)}<td class="n">${ps.length ? f2(ps.reduce((a, b) => a + b) / ps.length) : "–"}</td></tr>`;
+    }).join("");
+    out.push(`<h2>Compositions (never used for choosing anything)</h2><div class="scroll"><table><tr><th>way</th>${names.map(n => `<th>${esc(n)}</th>`).join("")}<th>mean</th><th>passes / task</th></tr>${rows}</table></div>`);
+  }
+  if (R.signals) {
+    const rows = Object.entries(R.signals).map(([w, v]) => `<tr><td>${esc(w)}</td><td class="n">${f2(v.this_step.p1)}</td><td class="n">${f2(v.this_step["early commit"])}</td>
+      <td class="n">${f2(v.next_step.p1)}</td><td class="n">${f2(v.next_step["early commit"])}</td><td class="n">${f2(v.commit_when_right)}</td><td class="n">${f2(v.commit_when_wrong)}</td><td class="n">${v.steps}</td></tr>`).join("");
+    out.push(`<h2>What tells a step will go right</h2><p class="note">Area under the ROC curve (0.5 = no information) on held-out sequences and compositions together. "Early commit" scores a step higher the earlier its logit-lens answer stops changing.</p>
+      <div class="scroll"><table><tr><th>way</th><th>this step: p1</th><th>this step: early commit</th><th>next step: p1</th><th>next step: early commit</th><th>commit block when right</th><th>when wrong</th><th>steps</th></tr>${rows}</table></div>`);
+  }
+  if (C) {
+    const rows = C.grid.map(g => `<tr><td class="n">${g.hi}</td><td class="n">${g.lo}</td><td class="n">${g.floor ?? "–"}</td>${heat(g.final)}<td class="n">${f2(g.passes)}</td><td>${useBar(g.route_use)}</td></tr>`).join("");
+    out.push(`<details><summary>The whole threshold grid (${C.tasks} fit tasks)</summary><div class="scroll"><table><tr><th>hi</th><th>lo</th><th>floor</th><th>right at the end</th><th>passes</th><th>hand-offs</th></tr>${rows}</table></div></details>`);
+  }
+  if (R.traces && R.traces.length) {
+    out.push(`<h2>Some tasks, step by step</h2>`);
+    for (const t of R.traces) {
+      const last = t.steps[t.steps.length - 1];
+      out.push(`<details><summary><b>${esc(t.way)}</b>: ${esc(t.start)} → ${t.ops.map(esc).join(" → ")}, wanted ${esc((t.final || []).join(" / "))}, said ${esc(last.top[0][0])} ${last.right ? "✓" : "✗"} · ${last.passes} passes</summary><div class="trace">${traceHTML(t.steps, R.n_blocks)}</div></details>`);
+    }
+  }
+  return out.join("");
+}
+
+
+========================================
+FILE: web\index.html
+========================================
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thought Machine</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Thought Machine</h1>
+  <span class="meta" id="meta">loading…</span>
+  <div class="tabs" role="tablist">
+    <button data-tab="think" aria-pressed="true">Think</button>
+    <button data-tab="compare" aria-pressed="false">Compare</button>
+    <button data-tab="duel" aria-pressed="false">Duel</button>
+  </div>
+</header>
+<main>
+  <div class="layout" id="tab-think-compare">
+    <div class="panel">
+      <label for="start">Start word</label>
+      <input type="text" id="start" list="words" value="Monday" autocomplete="off">
+      <datalist id="words"></datalist>
+      <label>Program (click an operation to add it, click it in the program to remove it)</label>
+      <div class="row" id="ops"></div>
+      <div class="row prog" id="prog" style="margin-top:8px"></div>
+      <label>Presets</label>
+      <div class="row" id="presets"></div>
+      <label>Hand-off between steps</label>
+      <div class="seg" id="route"></div>
+      <div id="thresholds">
+        <label id="thsrc"></label>
+        <div class="slider"><span>snap ≥</span><input type="range" id="hi" min="0" max="1.01" step="0.01"><output id="hio"></output></div>
+        <div class="slider"><span>soft ≥</span><input type="range" id="lo" min="0" max="1" step="0.01"><output id="loo"></output></div>
+        <div class="slider" id="floorrow"><span>check &lt;</span><input type="range" id="floor" min="0" max="1" step="0.01"><output id="flo"></output></div>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn primary" id="go">Think</button>
+        <button class="btn" id="cmp">Compare every way</button>
+      </div>
+      <p class="note" id="explain"></p>
+    </div>
+    <div>
+      <div id="think-out"><div class="empty">Pick a start word and a program, then Think.</div></div>
+      <div id="compare-out" hidden></div>
+    </div>
+  </div>
+  <div id="tab-duel" hidden><div class="empty">Loading the latest duel…</div></div>
+</main>
+<script src="/duel.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let INFO = null, prog = ["next", "next", "next", "next"], route = "adaptive + check", src = null;
+const ROUTES = ["adaptive + check", "adaptive", "snap", "soft", "verbal"];
+const EXPLAIN = {
+  "adaptive + check": "Each hand-off is chosen from the step's confidence p1: snap when sure, soft mixture when torn, the spoken word when lost. A written hand-off that leaves the next step unsure is redone from the spoken word, and the more confident of the two is kept.",
+  "adaptive": "Each hand-off is chosen from the step's confidence p1: snap when sure, soft mixture when torn, the spoken word when lost.",
+  "snap": "Always write the top token's own state into the next step's slot after block 8: one canonical meaning, one forward pass.",
+  "soft": "Always write the probability-weighted mixture of the top 4 tokens' states: the alternatives stay alive, one forward pass.",
+  "verbal": "Always finish the answer into a whole word and read it again as text: the costliest route (extra passes per word).",
+};
+
+function drawProg() {
+  $("prog").innerHTML = prog.length ? prog.map((o, i) => `<button class="chip" data-i="${i}">${i + 1}. ${esc(o)}<small>${esc(INFO.ops[o])}</small></button>`).join("")
+    : `<span class="note">empty</span>`;
+  $("prog").querySelectorAll("button").forEach(b => b.onclick = () => { prog.splice(+b.dataset.i, 1); drawProg(); });
+}
+function drawRoute() {
+  $("route").innerHTML = ROUTES.map(r => `<button aria-pressed="${r === route}" data-r="${r}">${r}</button>`).join("");
+  $("route").querySelectorAll("button").forEach(b => b.onclick = () => { route = b.dataset.r; drawRoute(); });
+  $("thresholds").hidden = !route.startsWith("adaptive");
+  $("floorrow").hidden = route !== "adaptive + check";
+  $("explain").textContent = EXPLAIN[route];
+}
+function sliders() { for (const k of ["hi", "lo", "floor"]) $(k).nextElementSibling.textContent = Number($(k).value).toFixed(2); }
+
+async function init() {
+  INFO = await (await fetch("/api/info")).json();
+  $("meta").textContent = `${INFO.model} · ${INFO.n_blocks} blocks · slot after block ${INFO.read_block}`;
+  $("words").innerHTML = INFO.words.map(w => `<option value="${esc(w)}">`).join("");
+  $("ops").innerHTML = Object.entries(INFO.ops).map(([o, c]) => `<button class="chip" data-o="${o}">${o}<small>${esc(c)}</small></button>`).join("");
+  $("ops").querySelectorAll("button").forEach(b => b.onclick = () => { if (prog.length < 12) prog.push(b.dataset.o); drawProg(); });
+  $("presets").innerHTML = INFO.presets.map(([s, ops], i) => `<button class="chip" data-i="${i}">${esc(s)} → ${ops.join(" → ")}</button>`).join("");
+  $("presets").querySelectorAll("button").forEach(b => b.onclick = () => { const [s, ops] = INFO.presets[+b.dataset.i]; $("start").value = s; prog = [...ops]; drawProg(); });
+  const d = INFO.defaults;
+  $("hi").value = d.hi; $("lo").value = d.lo; $("floor").value = d.floor ?? 0.3;
+  $("thsrc").textContent = `Thresholds on p1 (${d.source})`;
+  for (const k of ["hi", "lo", "floor"]) $(k).oninput = sliders;
+  sliders(); drawProg(); drawRoute();
+}
+
+function params(extra) {
+  return new URLSearchParams({start: $("start").value.trim(), ops: prog.join(","), route,
+    hi: $("hi").value, lo: $("lo").value, floor: $("floor").value, ...extra}).toString();
+}
+function stop() { if (src) { src.close(); src = null; } $("go").disabled = false; $("cmp").disabled = false; }
+
+function think() {
+  stop(); showTab("think");
+  $("go").disabled = true; $("cmp").disabled = true;
+  const out = $("think-out");
+  out.innerHTML = `<div class="trace" id="tr"></div><p class="note" id="sum">thinking…</p>`;
+  src = new EventSource("/api/think?" + params());
+  src.addEventListener("task", e => {
+    const t = JSON.parse(e.data);
+    const demos = t.steps.map((s, i) => `Step ${i + 1} (${s.op}, “${s.cue}”), wanted ${s.answers ? s.answers.join(" / ") : "unknown"}:\n` + s.demos.map(([a, b]) => `  Word: ${a}  ${s.cue}: ${b}`).join("\n")).join("\n\n");
+    $("tr").insertAdjacentHTML("beforebegin", `<details><summary>The examples each step was shown</summary><pre>${esc(demos)}</pre></details>`);
+  });
+  src.addEventListener("step", e => {
+    const r = JSON.parse(e.data);
+    $("tr").insertAdjacentHTML("beforeend", handoffHTML(r) + stepHTML(r, INFO.n_blocks));
+  });
+  src.addEventListener("done", e => {
+    const d = JSON.parse(e.data);
+    $("sum").innerHTML = `Answer <b>${esc(d.answer)}</b> ${d.right === true ? "(right)" : d.right === false ? "(wrong)" : ""} · ${d.passes} forward passes · ${d.lexicon} new lexicon lookups · ${d.seconds} s`;
+    stop();
+  });
+  src.addEventListener("fail", e => { $("sum").textContent = "Error: " + JSON.parse(e.data).error; stop(); });
+  src.onerror = () => { if (src) { $("sum").textContent = "Connection lost."; stop(); } };
+}
+
+function compare() {
+  stop(); showTab("compare");
+  $("go").disabled = true; $("cmp").disabled = true;
+  const out = $("compare-out");
+  out.innerHTML = `<p class="note">The same start, program and examples, every way. Thresholds from the sliders.</p><div class="scroll"><table id="ct"><tr><th>way</th><th>answer</th><th></th><th>p1</th><th>passes</th><th>path</th><th>hand-offs</th></tr></table></div><p class="note" id="csum">running…</p>`;
+  src = new EventSource("/api/compare?" + params());
+  src.addEventListener("way", e => {
+    const w = JSON.parse(e.data);
+    const v = w.right === true ? `<span class="verdict good">right</span>` : w.right === false ? `<span class="verdict bad">wrong</span>` : "";
+    $("ct").insertAdjacentHTML("beforeend", `<tr><td>${esc(w.way)}</td><td><b>${esc(w.answer)}</b></td><td>${v}</td><td class="n">${f2(w.p1)}</td><td class="n">${w.passes}</td>
+      <td>${w.path.map(esc).join(" → ")}</td><td>${w.routes.map(r => `<span class="pill ${r}">${r}</span>`).join(" ")}</td></tr>`);
+  });
+  src.addEventListener("done", () => { $("csum").textContent = "done"; stop(); });
+  src.addEventListener("fail", e => { $("csum").textContent = "Error: " + JSON.parse(e.data).error; stop(); });
+  src.onerror = () => { if (src) { $("csum").textContent = "Connection lost."; stop(); } };
+}
+
+async function loadDuel() {
+  const r = await fetch("/api/duel");
+  const el = $("tab-duel");
+  if (!r.ok) { el.innerHTML = `<div class="empty">No duel yet. Run <code>python duel.py</code>, then reload.</div>`; return; }
+  const d = await r.json();
+  el.innerHTML = `<p class="note">From runs/${esc(d.folder)}. <a href="/duel" target="_blank">Open as its own page</a>.</p>` + renderDuel(d.duel);
+}
+
+function showTab(t) {
+  document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-pressed", b.dataset.tab === t));
+  $("tab-think-compare").hidden = t === "duel";
+  $("tab-duel").hidden = t !== "duel";
+  $("think-out").hidden = t !== "think";
+  $("compare-out").hidden = t !== "compare";
+  if (t === "duel") loadDuel();
+}
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+$("go").onclick = think;
+$("cmp").onclick = compare;
+init();
+</script>
+</body>
+</html>
+
+
+========================================
+FILE: web\style.css
+========================================
+:root {
+  --bg: #f7f6f3; --card: #ffffff; --fg: #1d1d1b; --muted: #6b6a66; --line: #e3e1dc;
+  --accent: #2f6fdb; --good: #1f8a4c; --bad: #c2412d; --warn: #b7791f;
+  --verbal: #c27a12; --snap: #2f6fdb; --soft: #8a4fd1; --start: #6b6a66;
+  --band: rgba(47, 111, 219, 0.08);
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #151514; --card: #1e1e1c; --fg: #ecebe7; --muted: #9b9a95; --line: #33322f;
+    --accent: #6c9cf0; --good: #4cc27f; --bad: #ec7a63; --warn: #e0a84a;
+    --verbal: #e0a84a; --snap: #6c9cf0; --soft: #b28af0; --start: #9b9a95;
+    --band: rgba(108, 156, 240, 0.10);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #151514; --card: #1e1e1c; --fg: #ecebe7; --muted: #9b9a95; --line: #33322f;
+  --accent: #6c9cf0; --good: #4cc27f; --bad: #ec7a63; --warn: #e0a84a;
+  --verbal: #e0a84a; --snap: #6c9cf0; --soft: #b28af0; --start: #9b9a95;
+  --band: rgba(108, 156, 240, 0.10);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+a { color: var(--accent); }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 var(--sans); }
+header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; padding: 16px 20px 8px; }
+header h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+header .meta { color: var(--muted); font-size: 13px; }
+main { padding: 8px 20px 40px; max-width: 1280px; margin: 0 auto; }
+h2 { font-size: 16px; margin: 28px 0 8px; }
+h3 { font-size: 14px; margin: 18px 0 6px; color: var(--muted); font-weight: 600; }
+p.note { color: var(--muted); font-size: 13px; margin: 4px 0 10px; max-width: 80ch; }
+.tabs { display: flex; gap: 4px; margin-left: auto; }
+.tabs button, .seg button, .chip, .btn {
+  font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--card); color: var(--fg);
+  border-radius: 8px; padding: 5px 10px; cursor: pointer;
+}
+.tabs button[aria-pressed="true"], .seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.layout { display: grid; grid-template-columns: 340px 1fr; gap: 20px; align-items: start; }
+@media (max-width: 820px) { .layout { grid-template-columns: 1fr; } }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.panel label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+.panel input[type=text] { width: 100%; font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip small { color: var(--muted); font-family: var(--mono); margin-left: 4px; }
+.prog .chip { background: var(--bg); }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.slider { display: grid; grid-template-columns: 52px 1fr 40px; gap: 8px; align-items: center; font-size: 13px; }
+.slider input { width: 100%; }
+.slider output { font-family: var(--mono); font-size: 12px; text-align: right; }
+.trace { display: flex; flex-direction: column; gap: 0; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.card .head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.card .head b { font-size: 15px; }
+.card .cue { font-family: var(--mono); color: var(--muted); font-size: 13px; }
+.verdict { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid currentColor; }
+.verdict.good { color: var(--good); } .verdict.bad { color: var(--bad); } .verdict.none { color: var(--muted); }
+.tops { display: grid; grid-template-columns: minmax(60px, auto) 1fr 46px; gap: 2px 8px; font-size: 13px; margin-top: 8px; max-width: 460px; }
+.tops .w { font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar { height: 10px; border-radius: 3px; background: var(--line); position: relative; overflow: hidden; align-self: center; }
+.bar > i { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 3px; }
+.num { font-family: var(--mono); font-size: 12px; text-align: right; }
+.stats { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.stats b { color: var(--fg); font-family: var(--mono); font-weight: 600; }
+.lens { margin-top: 10px; }
+.lens .cells { display: grid; gap: 2px; }
+.lens .cell { height: 26px; border-radius: 3px; border: 1px solid var(--line); position: relative; font-size: 9px; font-family: var(--mono);
+  display: flex; align-items: flex-end; justify-content: center; overflow: hidden; color: var(--fg); }
+.lens .cell.win { background-image: linear-gradient(var(--band), var(--band)); }
+.lens .cell.commit { outline: 2px solid var(--fg); outline-offset: -1px; }
+.lens .axis { display: grid; gap: 2px; font-size: 9px; color: var(--muted); font-family: var(--mono); text-align: center; }
+.lens .cap { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.handoff { margin: 0 0 0 26px; padding: 8px 0 8px 18px; border-left: 2px dashed var(--line); font-size: 13px; }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 99px; color: #fff; }
+.pill.verbal { background: var(--verbal); } .pill.snap { background: var(--snap); } .pill.soft { background: var(--soft); }
+.pill.start, .pill.text { background: var(--start); }
+.handoff .why { color: var(--muted); margin-left: 6px; }
+.mix { display: inline-flex; gap: 6px; flex-wrap: wrap; margin-left: 6px; font-family: var(--mono); font-size: 12px; }
+.mix span { border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; }
+.checked { font-size: 12px; color: var(--warn); margin-top: 6px; }
+details { font-size: 13px; margin-top: 6px; } details summary { cursor: pointer; color: var(--muted); }
+pre { font-family: var(--mono); font-size: 12px; white-space: pre-wrap; background: var(--bg); padding: 8px; border-radius: 8px; margin: 6px 0; }
+table { border-collapse: collapse; font-size: 13px; margin: 6px 0 4px; }
+th, td { padding: 4px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; }
+td.n { font-family: var(--mono); text-align: right; }
+td.heat { font-family: var(--mono); text-align: right; }
+.scroll { overflow-x: auto; }
+.use { display: inline-flex; height: 10px; width: 120px; border-radius: 3px; overflow: hidden; background: var(--line); vertical-align: middle; }
+.use i { display: block; height: 100%; }
+.legend { display: flex; gap: 12px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.empty { color: var(--muted); font-size: 14px; padding: 30px 0; }
+
+
