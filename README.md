@@ -149,6 +149,58 @@ accuracy after that many steps.
 | adaptive | .75 | .69 | .67 | .64 | 22.9 / 24.4 |
 | adaptive + check | .74 | .65 | .67 | .61 | 22.9 / 24.1 |
 
+### Third duel: run `20261218-122627` (v2: aware routing, latent lists, mixed programs; 28.6 min)
+
+The thresholds chosen on fit sequences were hi = 0 for every router, so the routers came out as:
+- **adaptive:** always snap.
+- **aware:** speak where the operation changes, snap otherwise.
+
+**Mixed programs** (150; random start, 2–4 operations, about 30% of hand-offs change operation; never used for
+choosing):
+
+| way | right at the end | passes / task | 2 ops | 3 ops | 4 ops |
+|---|---|---|---|---|---|
+| verbal | 0.680 | 4.41 | .82 | .50 | .56 |
+| snap | 0.633 | 2.65 | .71 | .59 | .48 |
+| soft | 0.673 | **2.65** | .71 | **.68** | .56 |
+| **aware + check** | **0.687** | 3.36 | .81 | .59 | .48 |
+| aware | 0.673 | 3.20 | .81 | .55 | .48 |
+| think aloud (restated) | 0.653 | 5.46 | .72 | .59 | .56 |
+| latent restated (soft) | 0.500 | 2.65 | .63 | .43 | .22 |
+| latent list (snap / soft) | 0.120 / 0.147 | 2.65 | | | |
+
+**Compositions:** aware gets exactly verbal's scores (.78→.82, .70, .85, .80, .91; mean .82) at 2.9 passes
+instead of 3.1. On opposite twice it snaps, because that hand-off does not change operation, and scores .82
+against verbal's .78.
+
+**Held-out sequences:** latent restated (soft) gets 0.361 at 3.38 passes, against 0.344 for verbal at 5.77 and
+0.459 for spoken restated think-aloud at 6.79.
+
+**What this says:**
+1. **Speaking at gear shifts and staying silent in grooves loses nothing against always speaking, and costs about
+   a quarter fewer passes.** On mixed programs: 0.687 against 0.680 at 3.36 against 4.41 passes. On
+   compositions: the same scores at 2.9 against 3.1. The accuracy difference is one task in 150, so the claim is
+   "as good, cheaper", not "better".
+2. **Soft is nearly as good as verbal on mixed programs at 40% fewer passes** (0.673 against 0.680, one task
+   apart). On 3-operation programs it is the best way (0.68 against 0.50 for verbal; n is small).
+3. **History written into slots only works when restated, and breaks when operations mix.** The latent list
+   collapses (0.12–0.15 on programs). Latent restated is the cheapest way that beats verbal on held-out sequences,
+   but it falls to 0.50 on mixed programs. That is the same interference between examples seen in spoken
+   think-aloud. One shared context holding several operations' examples hurts. Separate frames do not have the
+   problem.
+4. **The logit lens names the operation inside the operation window.** On buy → opposite, the lens at **block
+   17** says **相反** (Chinese for "opposite"), block 18 "reverse" in one trace, then "buy/bought" at 21 and
+   "sell" from 22. On winter → next, blocks 21–22 say **秋天** ("autumn") before English "autumn" at 23. In
+   these traces the operation itself appears as a word in block 17, inside the 17–19 window the atlas found,
+   before the English answer settles after the turn at 20. That is shown in a handful of traces, not counted
+   over all of them.
+5. **Signals are unchanged.** p1 predicts the step's own correctness with AUC 0.73–0.77 and the next step's with
+   0.63–0.71. Early commit is lower (0.65–0.68 and 0.56–0.66). Right answers commit about 1.2 blocks earlier
+   (about 22.9 against 24.3).
+
+Cost note: 1113 shared lexicon lookups (one pass per new word state) are not included in the per-task passes.
+Forward passes also differ in length.
+
 ### Second duel: run `20261218-120336` (code from just before v2: the two fixes, not yet aware/latent/programs)
 
 | way | fit sequences | held-out sequences | passes / task (held-out) |
@@ -172,7 +224,7 @@ past .10, kind of capital .96.
   .25, opposite of past .10). There, step 1 already goes wrong when examples of two operations share one context
   (buy → "bought"). Separate frames per step (the chains) do not have that problem. So that is interference
   between examples, not a format problem.
-- The aware router, latent lists and mixed programs need one more rerun.
+- The aware router, latent lists and mixed programs are in the third duel above.
 
 ### What the first duel says
 

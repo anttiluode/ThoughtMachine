@@ -304,6 +304,10 @@ def main(argv=None):
     else:
         say(f"loading {a.model} ...")
         lm = L.load(a.model, a.revision)
+    import torch as _t
+    if not a.tiny:
+        say(f"device: {lm.dev}" + (f" ({_t.cuda.get_device_name(0)})" if str(lm.dev).startswith("cuda") else
+                                "  <- NO GPU: torch cannot see CUDA, so everything runs on the CPU and is many times slower"))
     folder = os.path.join(a.out, time.strftime("%Y%m%d-%H%M%S") + ("_tiny" if a.tiny else ""))
     os.makedirs(folder, exist_ok=True)
     d = Duel(Machine(lm, seed=a.seed), a)
