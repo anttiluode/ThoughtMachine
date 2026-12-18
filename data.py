@@ -15,6 +15,8 @@ CUES = {
     "past": "vlorb",          # was "tesk" in ReusableThoughtCompiler: too close to "task"
     "young": "plim",
     "kind": "drask",
+    "season": "frell",        # ThoughtMachine: so that programs can change operation (March -> season -> next)
+    "rank": "gorm",           # one -> first, so that numbers and ordinals can meet (two -> next -> rank -> next)
 }
 
 R = {}
@@ -74,7 +76,18 @@ R["kind"] = [(a, b, f) for f, words in {
     "instrument": "guitar violin piano drum flute trumpet cello",
     "vehicle": "car bus truck bicycle train motorcycle tram",
     "color": "red blue green yellow purple pink brown",
+    "city": "Paris Berlin Rome Madrid Lisbon Helsinki Stockholm Oslo Copenhagen Warsaw Vienna Athens Dublin Budapest "
+            "Moscow Brussels Amsterdam Tokyo Beijing Bangkok Hanoi Jakarta Manila Tehran Baghdad Kabul Kathmandu "
+            "Canberra Ottawa Lima Santiago Bogota Caracas Havana Quito Cairo Nairobi Abuja Rabat Accra Dakar Kampala",
 }.items() for a in words.split() for b in [f]]
+
+R["season"] = [(m, s_, "months") for s_, ms in {
+    "winter": "December January February", "spring": "March April May", "summer": "June July August",
+    "autumn": "September October November"}.items() for m in ms.split()]
+
+R["rank"] = [(a, b, "numbers") for a, b in zip(
+    "one two three four five six seven eight nine ten".split(),
+    "first second third fourth fifth sixth seventh eighth ninth tenth".split())]
 
 NEUTRAL = [
     "The cat sat on the warm windowsill and watched the rain.",

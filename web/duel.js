@@ -78,7 +78,7 @@ function renderDuel(R) {
   out.push(`<div class="legend"><span><i style="background:var(--snap)"></i>snap</span><span><i style="background:var(--soft)"></i>soft</span><span><i style="background:var(--verbal)"></i>verbal</span><span><i style="background:var(--start)"></i>text in one context</span></div>`);
   const C = R.calibration;
   if (C) {
-    out.push(`<h2>Thresholds, chosen on fit sequences only</h2><p class="note">adaptive: snap when p1 ≥ ${C.adaptive.hi}, soft when p1 ≥ ${C.adaptive.lo}, otherwise verbal (fit ${f2(C.adaptive.final)}, ${f2(C.adaptive.passes)} passes). adaptive + check: hi ${C.check.hi}, lo ${C.check.lo}, floor ${C.check.floor} (fit ${f2(C.check.final)}, ${f2(C.check.passes)} passes).</p>`);
+    out.push(`<h2>Thresholds, chosen on fit sequences only</h2><p class="note">adaptive: snap when p1 ≥ ${C.adaptive.hi}, soft when p1 ≥ ${C.adaptive.lo}, otherwise verbal (fit ${f2(C.adaptive.final)}, ${f2(C.adaptive.passes)} passes). adaptive + check: hi ${C.check.hi}, lo ${C.check.lo}, floor ${C.check.floor} (fit ${f2(C.check.final)}, ${f2(C.check.passes)} passes).${C.aware ? ` aware (verbal when the operation changes, else snap when p1 ≥ hi, else soft): hi ${C.aware.hi}; aware + check: hi ${C.aware_check.hi}, floor ${C.aware_check.floor}.` : ""}</p>`);
   }
   for (const [split, S] of Object.entries(R.splits || {})) {
     out.push(`<h2>${esc(split)}</h2>${splitTable(S)}`);
@@ -93,6 +93,9 @@ function renderDuel(R) {
       return `<tr><td>${esc(w)}</td>${vals.map(heat).join("")}${heat(mean.length ? mean.reduce((a, b) => a + b) / mean.length : null)}<td class="n">${ps.length ? f2(ps.reduce((a, b) => a + b) / ps.length) : "–"}</td></tr>`;
     }).join("");
     out.push(`<h2>Compositions (never used for choosing anything)</h2><div class="scroll"><table><tr><th>way</th>${names.map(n => `<th>${esc(n)}</th>`).join("")}<th>mean</th><th>passes / task</th></tr>${rows}</table></div>`);
+  }
+  if (R.programs) {
+    out.push(`<h2>Mixed programs (never used for choosing anything)</h2><p class="note">Random start word and 2–4 operations, leaning toward changing the operation. Examples: ${(R.programs_examples || []).slice(0, 8).map(esc).join(" · ")}</p>${splitTable(R.programs)}`);
   }
   if (R.signals) {
     const rows = Object.entries(R.signals).map(([w, v]) => `<tr><td>${esc(w)}</td><td class="n">${f2(v.this_step.p1)}</td><td class="n">${f2(v.this_step["early commit"])}</td>

@@ -22,11 +22,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import data as Dt
 import lm as L
 import page
-from machine import ROUTES, Machine, clean, cue_of
+from machine import OPS, ROUTES, Machine, clean, cue_of
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OPS = ["next", "opposite", "capital", "female", "past", "young", "kind"]
-PRESETS = [("Monday", ["next"] * 4), ("summer", ["next"] * 3), ("Mars", ["next"] * 2), ("bull", ["female", "young"]),
+PRESETS = [("March", ["season", "next", "next"]), ("two", ["next", "rank", "next"]), ("Monday", ["next"] * 4), ("summer", ["next"] * 3), ("Mars", ["next"] * 2), ("bull", ["female", "young"]),
            ("buy", ["opposite", "past"]), ("France", ["capital", "kind"]), ("hot", ["opposite", "opposite"]),
            ("go", ["past", "opposite"])]
 
@@ -60,6 +59,8 @@ def policy_from(q):
     route = q.get("route", "adaptive + check")
     if route in ROUTES:
         return dict(route=route)
+    if route.startswith("aware"):
+        return dict(route="aware", hi=float(q.get("hi", 0.7)), floor=float(q.get("floor", 0.3)) if "check" in route else None)
     pol = dict(route="adaptive", hi=float(q.get("hi", 0.7)), lo=float(q.get("lo", 0.2)), floor=None)
     if route == "adaptive + check":
         pol["floor"] = float(q.get("floor", 0.3))
@@ -159,7 +160,9 @@ class Handler(BaseHTTPRequestHandler):
             hi, lo, floor = float(q.get("hi", 0.7)), float(q.get("lo", 0.2)), float(q.get("floor", 0.3))
             ways = {"verbal": dict(route="verbal"), "snap": dict(route="snap"), "soft": dict(route="soft"),
                     "adaptive": dict(route="adaptive", hi=hi, lo=lo, floor=None),
-                    "adaptive + check": dict(route="adaptive", hi=hi, lo=lo, floor=floor)}
+                    "adaptive + check": dict(route="adaptive", hi=hi, lo=lo, floor=floor),
+                    "aware": dict(route="aware", hi=hi, floor=None),
+                    "aware + check": dict(route="aware", hi=hi, floor=floor)}
             with State.lock:
                 m = State.m
                 task = m.task(start, ops)
@@ -170,6 +173,11 @@ class Handler(BaseHTTPRequestHandler):
                                          routes=[r["route"] for r in rr[1:]]))
                 for label, restate in (("think aloud (list)", False), ("think aloud (restated)", True)):
                     rr = m.aloud([task], restate=restate)[0]
+                    self.sse("way", dict(way=label, answer=rr[-1]["word"], p1=rr[-1]["p1"], right=rr[-1]["right"],
+                                         passes=rr[-1]["passes"], path=[r["word"] for r in rr], routes=[]))
+                for label, k, restate in (("latent list (snap)", 1, False), ("latent list (soft)", m.soft_k, False),
+                                          ("latent restated (soft)", m.soft_k, True)):
+                    rr = m.latent_list([task], k=k, restate=restate)[0]
                     self.sse("way", dict(way=label, answer=rr[-1]["word"], p1=rr[-1]["p1"], right=rr[-1]["right"],
                                          passes=rr[-1]["passes"], path=[r["word"] for r in rr], routes=[]))
             self.sse("done", {})

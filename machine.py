@@ -59,12 +59,36 @@ def answers_for(start, ops):
                     nxt.append(a)
             else:
                 nxt += [b for a, b, _ in Dt.R[op] if a.lower() == w.lower()]
+                if op == "opposite":                                  # opposite goes both ways
+                    nxt += [a for a, b, _ in Dt.R[op] if b.lower() == w.lower()]
         cur = list(dict.fromkeys(nxt))
         out.append(cur or None)
         if not cur:
             out += [None] * (len(ops) - len(out))
             break
     return out
+
+
+OPS = ["next", "opposite", "capital", "female", "past", "young", "kind", "season", "rank"]
+STARTS = sorted({w for f in Dt.SEQUENCES.values() for w in f[0]} | {a for p in Dt.R.values() for a, _, _ in p})
+
+
+def random_program(rng, lo=2, hi=4, change=0.7):
+    """A start word and 2-4 ops, every step with a known answer: mixed programs such as Monday next next,
+    bull female young, buy opposite past."""
+    while True:
+        start = str(rng.choice(STARTS))
+        ops = []
+        for _ in range(int(rng.integers(lo, hi + 1))):
+            opts = [o for o in OPS if (answers_for(start, ops + [o]) or [None])[-1]]
+            if not opts:
+                break
+            other = [o for o in opts if not ops or o != ops[-1]]
+            if other and rng.random() < change:                      # lean toward changing the operation
+                opts = other
+            ops.append(str(rng.choice(opts)))
+        if len(ops) >= lo:
+            return start, ops
 
 
 class Machine:
@@ -94,7 +118,8 @@ class Machine:
             pool = [(x, Dt.step(o, x, 1)) for o in Dt.SEQUENCES if o != fam for x in Dt.SEQUENCES[o][0]
                     if Dt.step(o, x, 1)]
         else:
-            pool = [(a, b) for a, b, _ in Dt.R[op] if a.lower() != str(word).lower() and b.lower() != str(word).lower()]
+            pool = [(a, b) for a, b, f in Dt.R[op] if a.lower() != str(word).lower() and b.lower() != str(word).lower()
+                    and f != "city"]          # capitals are kind "city" for the answer key only, never shown
         return [pool[i] for i in self.rng.choice(len(pool), size=min(k, len(pool)), replace=False)]
 
     def task(self, start, ops, answers=None, family=None):
@@ -108,7 +133,8 @@ class Machine:
     # ------------------------------------------------------------------ one batched forward pass
     @torch.no_grad()
     def run(self, rows, writes=None, read=(), lens=False, batch=32):
-        """rows: [(ids, slot)]. writes: per row a vector for the slot after block self.read, or None.
+        """rows: [(ids, slot)] or [(ids, [slots])]. writes: per row a vector for the slot after block self.read (or a
+        list of vectors, one per slot), or None.
         -> dict(ids [n, keep], lp [n, keep], entropy [n], states {block: [n, d]}, and with lens: lens_top [n, L],
         lens_p [n, L] (the lens's own top probability), lens_final [n, L] (probability of the final answer token),
         commit [n])"""
@@ -140,8 +166,14 @@ class Machine:
             for part_all in by.values():
                 for s in range(0, len(part_all), batch):
                     part = part_all[s:s + batch]
-                    cur["w"] = [(j, rows[i][1], torch.as_tensor(writes[i], device=lm.dev, dtype=lm.dtype))
-                                for j, i in enumerate(part) if writes is not None and writes[i] is not None]
+                    cur["w"] = []
+                    for j, i in enumerate(part):
+                        if writes is None or writes[i] is None:
+                            continue
+                        slots, vecs = rows[i][1], writes[i]
+                        if not isinstance(slots, (list, tuple)):          # one slot, one vector
+                            slots, vecs = [slots], [vecs]
+                        cur["w"] += [(j, p, torch.as_tensor(v, device=lm.dev, dtype=lm.dtype)) for p, v in zip(slots, vecs)]
                     x = torch.tensor([rows[i][0] for i in part], device=lm.dev)
                     h = lm.model.model(input_ids=x, use_cache=False).last_hidden_state[:, -1]
                     lp = torch.log_softmax(head(h).float(), -1)
@@ -225,11 +257,32 @@ class Machine:
 
     # ------------------------------------------------------------------ the chain
     @staticmethod
-    def decide(policy, p1):
+    def p1_bin(p1):
+        return "sure" if p1 >= 0.7 else "torn" if p1 >= 0.3 else "lost"
+
+    @staticmethod
+    def key(prev_op, next_op, p1):
+        """What a learned router sees at a hand-off: does the operation change, which one comes next, how sure."""
+        return f"{'change' if prev_op != next_op else 'same'}|{next_op}|{Machine.p1_bin(p1)}"
+
+    @staticmethod
+    def decide(policy, p1, prev_op=None, next_op=None):
         route = policy["route"]
         if route in ROUTES:
             return route, f"always {route}"
         hi, lo = policy.get("hi", 0.7), policy.get("lo", 0.2)
+        if route == "table":
+            k = Machine.key(prev_op, next_op, p1)
+            got = policy.get("table", {}).get(k)
+            if got:
+                return got, f"learned in sleep for {k.replace('|', ', ')}"
+            route = "adaptive"
+        if route == "aware":
+            if prev_op != next_op:
+                return "verbal", f"the operation changes ({prev_op} -> {next_op}): say it and read it again"
+            if p1 >= hi:
+                return "snap", f"same operation, p1 {p1:.2f} >= {hi:g}: commit to the top token"
+            return "soft", f"same operation, p1 {p1:.2f} < {hi:g}: keep the top few alive"
         if p1 >= hi:
             return "snap", f"p1 {p1:.2f} >= {hi:g}: commit to the top token"
         if p1 >= lo:
@@ -237,22 +290,25 @@ class Machine:
         return "verbal", f"p1 {p1:.2f} < {lo:g}: say it and read it again"
 
     def chain(self, tasks, policy, lens=False, on_step=None):
-        """Run every task's steps, batched across tasks. policy: dict(route = verbal | snap | soft | adaptive,
-        hi, lo, floor (None = no check)). -> per task a list of step records; record["passes"] is cumulative."""
+        """Run every task's steps, batched across tasks. policy: dict(route = verbal | snap | soft | adaptive | aware |
+        table, hi, lo, floor (None = no check), table {key: route}). -> per task a list of step records;
+        record["passes"] is cumulative; record["key"] is what a learned router saw at the hand-off into the step."""
         n = len(tasks)
         recs = [[] for _ in range(n)]
         prev = [None] * n                    # dict(row, write, ids, lp, p1, word)
         passes = [0] * n
-        floor = policy.get("floor") if policy["route"] == "adaptive" else None
+        floor = policy.get("floor") if policy["route"] not in ROUTES else None
         smax = max(len(t["steps"]) for t in tasks)
         for s in range(smax):
             act = [i for i in range(n) if len(tasks[i]["steps"]) > s]
-            routes, reasons = {}, {}
+            routes, reasons, keys = {}, {}, {}
             for i in act:
                 if s == 0:
-                    routes[i], reasons[i] = "start", "the start word, read as text"
+                    routes[i], reasons[i], keys[i] = "start", "the start word, read as text", None
                 else:
-                    routes[i], reasons[i] = self.decide(policy, prev[i]["p1"])
+                    po, no = tasks[i]["steps"][s - 1]["op"], tasks[i]["steps"][s]["op"]
+                    routes[i], reasons[i] = self.decide(policy, prev[i]["p1"], po, no)
+                    keys[i] = self.key(po, no, prev[i]["p1"])
             self._ensure_words([i for i in act if routes[i] == "verbal"], prev, passes)
             rows, writes, inputs = self._inputs(tasks, act, s, routes, prev)
             r = self.run(rows, writes=writes, lens=lens)
@@ -280,6 +336,7 @@ class Machine:
             for j, i in enumerate(act):
                 rec = out[i]
                 rec["passes"] = passes[i]
+                rec["key"], rec["chosen"] = keys[i], routes[i]
                 recs[i].append(rec)
                 prev[i] = dict(row=rows[j], write=writes[j], ids=rec["_ids"], lp=rec["_lp"], p1=rec["p1"], word=None)
                 if on_step:
@@ -361,6 +418,52 @@ class Machine:
                 recs[i].append(dict(word=words[j], p1=float(math.exp(r["lp"][j, 0])), passes=passes[i],
                                     right=self.hit(top, st["answers"]) if st["answers"] else None))
                 ctx[i] += f"{st['cue']}: {words[j]}\n" + (f"\nWord: {words[j]}\n" if restate else "")
+        return recs
+
+    def latent_list(self, tasks, k=1, restate=False):
+        """Think aloud in one context, but the answers are never spoken: each answer is written as a state (the top
+        token's, k=1, or the top-k mixture) into a neutral slot where its word would have stood.
+            list      "Word: Monday\\nplunk: [s1]\\nplunk: [s2]\\nplunk:"
+            restate   "Word: Monday\\nplunk: [s1]\\n\\nWord: [s1]\\nplunk:"
+        The whole history stays in the context, and a step costs one forward pass.
+        -> per task list of dict(word, right, p1, passes)"""
+        n = len(tasks)
+        enc, nid = self.lm.enc, self.neutral_id
+        head = []
+        for t in tasks:
+            seen, demo = set(), ""
+            for st in t["steps"]:
+                if st["op"] not in seen:
+                    seen.add(st["op"])
+                    demo += "".join(f"Word: {x}\n{st['cue']}: {y}\n\n" for x, y in st["demos"])
+            head.append(enc(demo + "Word:") + enc(" " + t["start"]) + enc("\n"))
+        body = [[] for _ in range(n)]          # token ids after the head
+        slots = [[] for _ in range(n)]         # positions (relative to the body) and the vector for each
+        recs = [[] for _ in range(n)]
+        smax = max(len(t["steps"]) for t in tasks)
+        for s in range(smax):
+            act = [i for i in range(n) if len(tasks[i]["steps"]) > s]
+            rows, writes = [], []
+            for i in act:
+                ids = head[i] + body[i] + enc(tasks[i]["steps"][s]["cue"] + ":")
+                rows.append((ids, [len(head[i]) + p for p, _ in slots[i]]))
+                writes.append([v for _, v in slots[i]] or None)
+            r = self.run(rows, writes=writes)
+            for j, i in enumerate(act):
+                st = tasks[i]["steps"][s]
+                top = int(r["ids"][j, 0])
+                recs[i].append(dict(word=self.tok(top), p1=float(math.exp(r["lp"][j, 0])), passes=s + 1,
+                                    right=self.hit(top, st["answers"]) if st["answers"] else None))
+                v, _ = self.mix(r["ids"][j], r["lp"][j], k)
+                v = v.astype(np.float32)
+                b = body[i] + enc(st["cue"] + ":")
+                slots[i].append((len(b), v))
+                b = b + [nid] + enc("\n")
+                if restate:
+                    b = b + enc("\nWord:")
+                    slots[i].append((len(b), v))
+                    b = b + [nid] + enc("\n")
+                body[i] = b
         return recs
 
     def one_pass(self, prompts, answers):

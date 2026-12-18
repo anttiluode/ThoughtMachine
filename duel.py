@@ -34,7 +34,7 @@ import numpy as np
 
 import data as Dt
 import lm as L
-from machine import Machine, clean
+from machine import Machine, clean, random_program
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPS = ["opposite twice", "young of female", "past of opposite", "opposite of past", "kind of capital"]
@@ -99,6 +99,16 @@ class Duel:
                 demos.append(f"Start: {s2}\nSteps: {k2}\nAnswer: {a2}\n\n")
         return "".join(demos) + f"Start: {s}\nSteps: {k}\nAnswer:"
 
+    def programs(self):
+        out = []
+        for _ in range(self.a.programs):
+            start, ops = random_program(self.rng)
+            t = self.m.task(start, ops)
+            ans = t["steps"][-1]["answers"]
+            t.update(kind="program", k=len(ops), final=ans)
+            out.append(t)
+        return out
+
     def comp_tasks(self):
         out = {}
         for name in COMPS:
@@ -141,6 +151,10 @@ class Duel:
         for label, restate in (("think aloud (list)", False), ("think aloud (restated)", True)):
             recs = self.m.aloud(tasks, restate=restate)
             out[label] = (self.score(tasks, recs), recs)
+        for label, k, restate in (("latent list (snap)", 1, False), ("latent list (soft)", self.m.soft_k, False),
+                                  ("latent restated (soft)", self.m.soft_k, True)):
+            recs = self.m.latent_list(tasks, k=k, restate=restate)
+            out[label] = (self.score(tasks, recs), recs)
         for key, label in (("one_same", "one pass, same-sequence examples"), ("one_other", "one pass, other examples")):
             if key in tasks[0]:
                 hits = self.m.one_pass([t[key] for t in tasks], [t["final"] for t in tasks])
@@ -165,12 +179,22 @@ class Duel:
         best = lambda rows: max(rows, key=lambda g: (round(g["final"], 6), -g["passes"]))
         plain = best([g for g in grid if g["floor"] is None])
         check = best([g for g in grid if g["floor"] is not None])
-        self.res["calibration"] = dict(grid=grid, adaptive=plain, check=check, tasks=len(tasks))
+        aw = []
+        for hi in a.his:
+            for floor in [None] + a.floors:
+                sc = self.score(tasks, self.m.chain(tasks, dict(route="aware", hi=hi, floor=floor)))
+                aw.append(dict(hi=hi, floor=floor, final=sc["final"], passes=sc["passes"], route_use=sc["route_use"]))
+        aware = best([g for g in aw if g["floor"] is None])
+        aware_c = best([g for g in aw if g["floor"] is not None])
+        self.res["calibration"] = dict(grid=grid, adaptive=plain, check=check, aware_grid=aw, aware=aware,
+                                       aware_check=aware_c, tasks=len(tasks))
         say(f"chosen: adaptive hi {plain['hi']} lo {plain['lo']} ({plain['final']:.3f}); "
             f"check hi {check['hi']} lo {check['lo']} floor {check['floor']} ({check['final']:.3f})")
         return {"verbal": dict(route="verbal"), "snap": dict(route="snap"), "soft": dict(route="soft"),
                 "adaptive": dict(route="adaptive", hi=plain["hi"], lo=plain["lo"], floor=None),
-                "adaptive + check": dict(route="adaptive", hi=check["hi"], lo=check["lo"], floor=check["floor"])}
+                "adaptive + check": dict(route="adaptive", hi=check["hi"], lo=check["lo"], floor=check["floor"]),
+                "aware": dict(route="aware", hi=aware["hi"], floor=None),
+                "aware + check": dict(route="aware", hi=aware_c["hi"], floor=aware_c["floor"])}
 
     # ------------------------------------------------------------------ 2. the signals
     def signals(self, recs_by_way):
@@ -238,6 +262,14 @@ class Duel:
                 sig_recs.setdefault(w, []).extend(got[w][1])
             traces += [self.trace(tasks[0], got[w][1][0], w) for w in ("adaptive + check", "soft")]
             say(f"  {name:18s} " + "  ".join(f"{w}:{sc['final']:.2f}" for w, (sc, _) in got.items()))
+        say("4. mixed programs (random start, 2-4 mixed ops; never used for choosing anything)")
+        progs = self.programs()
+        got = self.ways(progs, pols, lens=False)
+        self.res["programs"] = {w: sc for w, (sc, _) in got.items()}
+        self.res["programs_examples"] = [f"{t['start']} -> " + " -> ".join(s["op"] for s in t["steps"]) for t in progs[:12]]
+        for w, (sc, _) in got.items():
+            say(f"  {w:34s} final {sc['final']:.2f}  passes {sc['passes']:5.2f}")
+        dump()
         self.res["signals"] = self.signals(sig_recs)
         for w, v in self.res["signals"].items():
             say(f"  signals {w:18s} this step p1 {v['this_step']['p1']}, commit {v['this_step']['early commit']}; "
@@ -256,6 +288,7 @@ def main(argv=None):
     ap.add_argument("--his", default="0,0.5,0.7,0.9,1.01", help="snap thresholds to try (0 = always snap, 1.01 = never snap)")
     ap.add_argument("--los", default="0,0.15,0.3,0.5", help="verbal thresholds to try (0 = never verbal)")
     ap.add_argument("--floors", default="0.2,0.4", help="check floors to try")
+    ap.add_argument("--programs", type=int, default=150, help="mixed programs to score")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--tiny", action="store_true")
     ap.add_argument("--out", default=os.path.join(HERE, "runs"))
@@ -266,6 +299,7 @@ def main(argv=None):
     began = time.time()
     if a.tiny:
         lm = L.tiny()
+        a.programs = 6
         a.kmax, a.per_k, a.his, a.los, a.floors = 3, 1, [0.0, 0.5, 1.01], [0.0, 0.3], [0.2]
     else:
         say(f"loading {a.model} ...")

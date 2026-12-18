@@ -6,7 +6,7 @@ import numpy as np
 
 import lm as L
 from duel import auc
-from machine import Machine, answers_for
+from machine import Machine, answers_for, random_program
 
 
 class T(unittest.TestCase):
@@ -61,6 +61,39 @@ class T(unittest.TestCase):
         rr = self.m.aloud(t)
         self.assertEqual([len(r) for r in rr], [2, 1])
         self.assertEqual(len(self.m.one_pass(["Start: one\nSteps: 2\nAnswer:"], [["three"]])), 1)
+
+    def test_latent_list_writes_into_neutral_slots(self):
+        seen = []
+        orig = self.m.run
+
+        def spy(rows, writes=None, **kw):
+            seen.append((rows, writes))
+            return orig(rows, writes=writes, **kw)
+        self.m.run = spy
+        try:
+            rr = self.m.latent_list([self.m.task("Monday", ["next"] * 3)], k=4, restate=True)
+        finally:
+            self.m.run = orig
+        self.assertEqual([r["passes"] for r in rr[0]], [1, 2, 3])
+        steps = [s for s in seen if s[0] and isinstance(s[0][0][1], list)]
+        ids, slots = steps[-1][0][0]
+        self.assertEqual(len(slots), 4)                              # two answers, each written twice
+        self.assertTrue(all(ids[p] == self.m.neutral_id for p in slots))
+        self.assertEqual(len(steps[-1][1][0]), 4)
+
+    def test_aware_and_table_routing(self):
+        self.assertEqual(Machine.decide(dict(route="aware", hi=0.5), 0.9, "capital", "kind")[0], "verbal")
+        self.assertEqual(Machine.decide(dict(route="aware", hi=0.5), 0.9, "next", "next")[0], "snap")
+        self.assertEqual(Machine.decide(dict(route="aware", hi=0.5), 0.1, "next", "next")[0], "soft")
+        t = dict(route="table", table={"change|kind|sure": "soft"}, hi=0.7, lo=0.2)
+        self.assertEqual(Machine.decide(t, 0.9, "capital", "kind")[0], "soft")
+        self.assertEqual(Machine.decide(t, 0.9, "next", "next")[0], "snap")         # unseen key: falls back
+
+    def test_programs_have_answers(self):
+        rng = np.random.default_rng(1)
+        for _ in range(30):
+            start, ops = random_program(rng)
+            self.assertTrue(all(answers_for(start, ops)))
 
     def test_auc_ties(self):
         self.assertEqual(auc([0.5] * 4, [1, 0, 1, 0]), 0.5)

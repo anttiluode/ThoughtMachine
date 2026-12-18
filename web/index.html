@@ -51,9 +51,11 @@
 <script src="/duel.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let INFO = null, prog = ["next", "next", "next", "next"], route = "adaptive + check", src = null;
-const ROUTES = ["adaptive + check", "adaptive", "snap", "soft", "verbal"];
+let INFO = null, prog = ["next", "next", "next", "next"], route = "aware + check", src = null;
+const ROUTES = ["aware + check", "aware", "adaptive + check", "adaptive", "snap", "soft", "verbal"];
 const EXPLAIN = {
+  "aware + check": "Speak the word when the operation changes; while it stays the same, snap when sure and soft when not. A written hand-off that leaves the next step unsure is redone from the spoken word.",
+  "aware": "Speak the word when the operation changes (capital → kind); while the same operation repeats, snap when p1 ≥ the snap threshold, otherwise the soft mixture.",
   "adaptive + check": "Each hand-off is chosen from the step's confidence p1: snap when sure, soft mixture when torn, the spoken word when lost. A written hand-off that leaves the next step unsure is redone from the spoken word, and the more confident of the two is kept.",
   "adaptive": "Each hand-off is chosen from the step's confidence p1: snap when sure, soft mixture when torn, the spoken word when lost.",
   "snap": "Always write the top token's own state into the next step's slot after block 8: one canonical meaning, one forward pass.",
@@ -69,8 +71,8 @@ function drawProg() {
 function drawRoute() {
   $("route").innerHTML = ROUTES.map(r => `<button aria-pressed="${r === route}" data-r="${r}">${r}</button>`).join("");
   $("route").querySelectorAll("button").forEach(b => b.onclick = () => { route = b.dataset.r; drawRoute(); });
-  $("thresholds").hidden = !route.startsWith("adaptive");
-  $("floorrow").hidden = route !== "adaptive + check";
+  $("thresholds").hidden = !(route.startsWith("adaptive") || route.startsWith("aware"));
+  $("floorrow").hidden = !route.endsWith("check");
   $("explain").textContent = EXPLAIN[route];
 }
 function sliders() { for (const k of ["hi", "lo", "floor"]) $(k).nextElementSibling.textContent = Number($(k).value).toFixed(2); }
