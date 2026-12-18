@@ -93,7 +93,94 @@ every way. The lexicon passes are reported separately, not hidden.
 
 ## Results
 
-Not run yet on the real model. Everything has only been tested on the tiny random model.
+### First duel: run `20261218-111855` (Qwen3-1.7B, 17 min)
+
+**Fit sequences** (days, months, numbers, ordinals; the thresholds were chosen here). Columns k=1 to k=6 give
+accuracy after that many steps.
+
+| way | right at the end | passes / task | k=1 | k=3 | k=6 |
+|---|---|---|---|---|---|
+| verbal | 0.68 | 5.94 | .83 | .62 | .64 |
+| **snap** | **0.77** | **3.45** | .83 | .62 | **.95** |
+| soft | 0.72 | 3.45 | .83 | .71 | .68 |
+| adaptive (hi .5, lo .3) | 0.75 | 3.59 | .83 | .71 | .82 |
+| adaptive + check (hi .5, lo 0, floor .4) | 0.76 | 4.12 | .83 | .71 | .77 |
+| think aloud | 0.73 | 6.93 | .83 | .62 | .73 |
+| one pass, same-sequence examples | 0.68 | 1 | .71 | .75 | .64 |
+| one pass, other examples | 0.35 | 1 | .58 | .29 | .32 |
+
+**Held-out sequences** (seasons, letters, planets, notes).
+
+| way | right at the end | passes / task | k=1 | k=3 | k=6 |
+|---|---|---|---|---|---|
+| verbal | 0.34 | 5.77 | .59 | .33 | .17 |
+| snap | 0.31 | 3.38 | .59 | .33 | .11 |
+| soft | 0.33 | 3.38 | .59 | .33 | .17 |
+| adaptive | 0.34 | 3.87 | .59 | .38 | .17 |
+| adaptive + check | 0.34 | 4.69 | .59 | .38 | .22 |
+| **think aloud** | **0.40** | 6.80 | .59 | .38 | **.39** |
+| one pass, same-sequence examples | 0.20 | 1 | .36 | .10 | .17 |
+| one pass, other examples | 0.09 | 1 | .27 | .05 | .00 |
+
+**Compositions** (accuracy at the end, passes per task in brackets).
+
+| way | opposite twice | young of female | past of opposite | opposite of past | kind of capital |
+|---|---|---|---|---|---|
+| verbal | .78 (3.0) | **.70** (3.2) | **.85** (3.0) | **.80** (3.0) | **.91** (3.3) |
+| snap | .82 (2.0) | .60 (2.0) | .80 (2.0) | .65 (2.0) | .68 (2.0) |
+| soft | .82 (2.0) | .50 (2.0) | .80 (2.0) | .70 (2.0) | .68 (2.0) |
+| adaptive | .82 (2.0) | .60 (2.1) | .80 (2.0) | .65 (2.0) | .68 (2.0) |
+| adaptive + check | .82 (2.1) | .60 (2.8) | .80 (2.0) | **.80** (2.6) | .77 (2.4) |
+| think aloud | .03 | .70 | .10 | .15 | .00 |
+| one pass, other examples | 1.00 | .70 | .40 | .55 | .98 |
+
+**What predicts whether a step goes right** (AUC; held-out sequences and compositions pooled; about 549 steps and
+290 step pairs per way).
+
+| way | this step: p1 | this step: early commit | next step: p1 | next step: early commit | commit block, right / wrong |
+|---|---|---|---|---|---|
+| verbal | .73 | .65 | .63 | .56 | 23.1 / 24.2 |
+| snap | .76 | .67 | .70 | .66 | 22.9 / 24.3 |
+| soft | .76 | .68 | .71 | .66 | 22.9 / 24.4 |
+| adaptive | .75 | .69 | .67 | .64 | 22.9 / 24.4 |
+| adaptive + check | .74 | .65 | .67 | .61 | 22.9 / 24.1 |
+
+### What this says
+
+1. **On the sequences used for fitting, the written latent hand-off beats speaking, at lower cost.** Always-snap
+   gets 0.77 with 3.45 passes, against 0.68 with 5.94 for verbal. At six steps it is 0.95 against 0.64. Writing
+   the top token's own state back into the slot loses less than finishing the word and reading it again does.
+2. **Adaptive routing did not beat the best single route anywhere.** On the fit sequences it scored 0.75–0.76,
+   against 0.77 for always-snap. The grid did not include "always snap" (the lowest snap threshold was 0.5), so
+   the calibration could not have chosen it. That is fixed now: the grid includes hi = 0. On held-out sequences
+   every chained way lands at 0.31–0.34. The check fired 80 times and kept the spoken redo 62 times, but final
+   accuracy did not move.
+3. **Which route wins depends on the kind of operation, and p1 does not see it.** On sequences (one operation
+   repeated) snap is best. On compositions of two different relations, verbal is best on 4 of 5 (kind of capital
+   0.91 vs 0.68, opposite of past 0.80 vs 0.65), at about 1.5× the passes. The check recovers part of that
+   (opposite of past 0.80, kind of capital 0.77) at 2.4–2.6 passes. The router decides from confidence, but the
+   thing that matters here is the change of operation. A router needs to know about that change, not only about
+   confidence.
+4. **Held-out sequences are limited by step 1.** Every chained way starts at 0.59 at k=1, because the model does
+   not apply "plunk" to letters, planets and notes reliably from other sequences' examples. The hand-off cannot fix
+   that. Think aloud (a growing list in one context) degrades least over steps: 0.39 at k=6 against 0.11–0.22.
+   The list gives later steps the whole run so far, which a single-slot hand-off does not carry.
+5. **The commit block carries information, but less than p1.** Early commit predicts the step's own correctness
+   with AUC 0.65–0.69, against 0.73–0.76 for p1. The answers settle late: around block 23 when right and around
+   block 24 when wrong. That is after the 17–19 operation window and after the turn at 20. So the operation is
+   done in 17–19, and the word is fixed only a few blocks later. It has not been tested yet whether commit adds
+   anything on top of p1.
+
+### Confounds found in this run (fixed in the code, need a rerun)
+
+- **Think aloud on compositions (0.00–0.15) is a format failure, not a result.** In
+  `Word: France\nblick: Paris\ndrask:` the second cue is read as applying to France, so it answers "country". The
+  live compare shows the same thing: buy → "bought", go → "went". A **restated** variant now exists
+  (`...blick: Paris\n\nWord: Paris\ndrask:`), and both variants are reported.
+- **One pass on opposite twice (1.00) and kind of capital (0.98) is copying, not computing.** Every example of
+  opposite twice maps a word to itself, and every example of kind of capital answers "city", so the prompt can be
+  solved without doing either operation. Those two columns say nothing about one-pass ability.
+- The adaptive grid now includes always-snap (hi = 0).
 
 ## Next
 

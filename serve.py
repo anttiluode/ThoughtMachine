@@ -168,9 +168,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.sse("way", dict(way=way, answer=rr[-1]["top"][0][0], p1=rr[-1]["p1"], right=rr[-1]["right"],
                                          passes=rr[-1]["passes"], path=[r["top"][0][0] for r in rr],
                                          routes=[r["route"] for r in rr[1:]]))
-                rr = m.aloud([task])[0]
-                self.sse("way", dict(way="think aloud", answer=rr[-1]["word"], p1=rr[-1]["p1"], right=rr[-1]["right"],
-                                     passes=rr[-1]["passes"], path=[r["word"] for r in rr], routes=[]))
+                for label, restate in (("think aloud (list)", False), ("think aloud (restated)", True)):
+                    rr = m.aloud([task], restate=restate)[0]
+                    self.sse("way", dict(way=label, answer=rr[-1]["word"], p1=rr[-1]["p1"], right=rr[-1]["right"],
+                                         passes=rr[-1]["passes"], path=[r["word"] for r in rr], routes=[]))
             self.sse("done", {})
         except (BrokenPipeError, ConnectionResetError):
             pass

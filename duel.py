@@ -138,8 +138,9 @@ class Duel:
         for name, pol in policies.items():
             recs = self.m.chain(tasks, pol, lens=lens)
             out[name] = (self.score(tasks, recs), recs)
-        recs = self.m.aloud(tasks)
-        out["think aloud"] = (self.score(tasks, recs), recs)
+        for label, restate in (("think aloud (list)", False), ("think aloud (restated)", True)):
+            recs = self.m.aloud(tasks, restate=restate)
+            out[label] = (self.score(tasks, recs), recs)
         for key, label in (("one_same", "one pass, same-sequence examples"), ("one_other", "one pass, other examples")):
             if key in tasks[0]:
                 hits = self.m.one_pass([t[key] for t in tasks], [t["final"] for t in tasks])
@@ -153,7 +154,7 @@ class Duel:
         grid = []
         for hi in a.his:
             for lo in a.los:
-                if lo >= hi:
+                if (hi > 0 and lo >= hi) or (hi == 0 and lo > 0):     # hi 0 = always snap, once
                     continue
                 for floor in [None] + a.floors:
                     pol = dict(route="adaptive", hi=hi, lo=lo, floor=floor)
@@ -252,7 +253,7 @@ def main(argv=None):
     ap.add_argument("--revision", default=L.REVISION)
     ap.add_argument("--kmax", type=int, default=6)
     ap.add_argument("--per-k", type=int, default=6)
-    ap.add_argument("--his", default="0.5,0.7,0.9,1.01", help="snap thresholds to try (1.01 = never snap)")
+    ap.add_argument("--his", default="0,0.5,0.7,0.9,1.01", help="snap thresholds to try (0 = always snap, 1.01 = never snap)")
     ap.add_argument("--los", default="0,0.15,0.3,0.5", help="verbal thresholds to try (0 = never verbal)")
     ap.add_argument("--floors", default="0.2,0.4", help="check floors to try")
     ap.add_argument("--seed", type=int, default=0)
@@ -265,7 +266,7 @@ def main(argv=None):
     began = time.time()
     if a.tiny:
         lm = L.tiny()
-        a.kmax, a.per_k, a.his, a.los, a.floors = 3, 1, [0.5, 1.01], [0.0, 0.3], [0.2]
+        a.kmax, a.per_k, a.his, a.los, a.floors = 3, 1, [0.0, 0.5, 1.01], [0.0, 0.3], [0.2]
     else:
         say(f"loading {a.model} ...")
         lm = L.load(a.model, a.revision)

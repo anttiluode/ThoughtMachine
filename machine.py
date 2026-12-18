@@ -331,9 +331,11 @@ class Machine:
         return rec
 
     # ------------------------------------------------------------------ baselines that do not hand anything off
-    def aloud(self, tasks):
+    def aloud(self, tasks, restate=False):
         """Think aloud in one context: the examples of every op in the program, then the start word, then each
-        step's answer written out as a word and the next cue: "Word: Monday\\nplunk: Tuesday\\nplunk:".
+        step's answer written out as a word and the next cue.
+            list      "Word: Monday\\nplunk: Tuesday\\nplunk:"   (the next cue may be read as applying to Monday)
+            restate   "Word: Monday\\nplunk: Tuesday\\n\\nWord: Tuesday\\nplunk:"   (the answer becomes the new word)
         -> per task list of dict(word, right, passes)"""
         n = len(tasks)
         ctx = []
@@ -358,7 +360,7 @@ class Machine:
                 top = int(r["ids"][j, 0])
                 recs[i].append(dict(word=words[j], p1=float(math.exp(r["lp"][j, 0])), passes=passes[i],
                                     right=self.hit(top, st["answers"]) if st["answers"] else None))
-                ctx[i] += f"{st['cue']}: {words[j]}\n"
+                ctx[i] += f"{st['cue']}: {words[j]}\n" + (f"\nWord: {words[j]}\n" if restate else "")
         return recs
 
     def one_pass(self, prompts, answers):
