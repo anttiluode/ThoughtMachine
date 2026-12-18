@@ -149,7 +149,32 @@ accuracy after that many steps.
 | adaptive | .75 | .69 | .67 | .64 | 22.9 / 24.4 |
 | adaptive + check | .74 | .65 | .67 | .61 | 22.9 / 24.1 |
 
-### What this says
+### Second duel: run `20261218-120336` (code from just before v2: the two fixes, not yet aware/latent/programs)
+
+| way | fit sequences | held-out sequences | passes / task (held-out) |
+|---|---|---|---|
+| verbal | 0.68 | 0.34 | 5.77 |
+| snap | 0.77 | 0.31 | 3.38 |
+| adaptive (the grid chose hi = 0, i.e. always snap) | 0.77 | 0.31 | 3.38 |
+| adaptive + check | 0.77 | 0.32 | 3.80 |
+| think aloud (list) | 0.73 | 0.40 | 6.80 |
+| **think aloud (restated)** | **0.84** | **0.46** | 6.79 |
+
+Compositions with restated think-aloud: opposite twice .85, young of female .50, past of opposite .25, opposite of
+past .10, kind of capital .96.
+
+- Once always-snap was in the grid, the calibration chose it. **A router that uses only p1 adds nothing over
+  always snapping.**
+- **Restated think-aloud is the most accurate way so far** (fit .84, held-out .46, k=5 held-out .53), at about
+  twice the passes of snap. The whole history, spoken and restated, is the strongest form of working memory
+  measured here.
+- **The restated format fixed kind of capital (0.00 → 0.96) but not the verb compositions** (past of opposite
+  .25, opposite of past .10). There, step 1 already goes wrong when examples of two operations share one context
+  (buy → "bought"). Separate frames per step (the chains) do not have that problem. So that is interference
+  between examples, not a format problem.
+- The aware router, latent lists and mixed programs need one more rerun.
+
+### What the first duel says
 
 1. **On the sequences used for fitting, the written latent hand-off beats speaking, at lower cost.** Always-snap
    gets 0.77 with 3.45 passes, against 0.68 with 5.94 for verbal. At six steps it is 0.95 against 0.64. Writing
