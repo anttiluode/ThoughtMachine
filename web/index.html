@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thought Machine</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>Thought Machine</h1>
+  <span class="meta" id="meta">loading…</span>
+  <div class="tabs" role="tablist">
+    <button data-tab="think" aria-pressed="true">Think</button>
+    <button data-tab="compare" aria-pressed="false">Compare</button>
+    <button data-tab="duel" aria-pressed="false">Duel</button>
+  </div>
+</header>
+<main>
+  <div class="layout" id="tab-think-compare">
+    <div class="panel">
+      <label for="start">Start word</label>
+      <input type="text" id="start" list="words" value="Monday" autocomplete="off">
+      <datalist id="words"></datalist>
+      <label>Program (click an operation to add it, click it in the program to remove it)</label>
+      <div class="row" id="ops"></div>
+      <div class="row prog" id="prog" style="margin-top:8px"></div>
+      <label>Presets</label>
+      <div class="row" id="presets"></div>
+      <label>Hand-off between steps</label>
+      <div class="seg" id="route"></div>
+      <div id="thresholds">
+        <label id="thsrc"></label>
+        <div class="slider"><span>snap ≥</span><input type="range" id="hi" min="0" max="1.01" step="0.01"><output id="hio"></output></div>
+        <div class="slider"><span>soft ≥</span><input type="range" id="lo" min="0" max="1" step="0.01"><output id="loo"></output></div>
+        <div class="slider" id="floorrow"><span>check &lt;</span><input type="range" id="floor" min="0" max="1" step="0.01"><output id="flo"></output></div>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn primary" id="go">Think</button>
+        <button class="btn" id="cmp">Compare every way</button>
+      </div>
+      <p class="note" id="explain"></p>
+    </div>
+    <div>
+      <div id="think-out"><div class="empty">Pick a start word and a program, then Think.</div></div>
+      <div id="compare-out" hidden></div>
+    </div>
+  </div>
+  <div id="tab-duel" hidden><div class="empty">Loading the latest duel…</div></div>
+</main>
+<script src="/duel.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let INFO = null, prog = ["next", "next", "next", "next"], route = "adaptive + check", src = null;
+const ROUTES = ["adaptive + check", "adaptive", "snap", "soft", "verbal"];
+const EXPLAIN = {
+  "adaptive + check": "Each hand-off is chosen from the step's confidence p1: snap when sure, soft mixture when torn, the spoken word when lost. A written hand-off that leaves the next step unsure is redone from the spoken word, and the more confident of the two is kept.",
+  "adaptive": "Each hand-off is chosen from the step's confidence p1: snap when sure, soft mixture when torn, the spoken word when lost.",
+  "snap": "Always write the top token's own state into the next step's slot after block 8: one canonical meaning, one forward pass.",
+  "soft": "Always write the probability-weighted mixture of the top 4 tokens' states: the alternatives stay alive, one forward pass.",
+  "verbal": "Always finish the answer into a whole word and read it again as text: the costliest route (extra passes per word).",
+};
+
+function drawProg() {
+  $("prog").innerHTML = prog.length ? prog.map((o, i) => `<button class="chip" data-i="${i}">${i + 1}. ${esc(o)}<small>${esc(INFO.ops[o])}</small></button>`).join("")
+    : `<span class="note">empty</span>`;
+  $("prog").querySelectorAll("button").forEach(b => b.onclick = () => { prog.splice(+b.dataset.i, 1); drawProg(); });
+}
+function drawRoute() {
+  $("route").innerHTML = ROUTES.map(r => `<button aria-pressed="${r === route}" data-r="${r}">${r}</button>`).join("");
+  $("route").querySelectorAll("button").forEach(b => b.onclick = () => { route = b.dataset.r; drawRoute(); });
+  $("thresholds").hidden = !route.startsWith("adaptive");
+  $("floorrow").hidden = route !== "adaptive + check";
+  $("explain").textContent = EXPLAIN[route];
+}
+function sliders() { for (const k of ["hi", "lo", "floor"]) $(k).nextElementSibling.textContent = Number($(k).value).toFixed(2); }
+
+async function init() {
+  INFO = await (await fetch("/api/info")).json();
+  $("meta").textContent = `${INFO.model} · ${INFO.n_blocks} blocks · slot after block ${INFO.read_block}`;
+  $("words").innerHTML = INFO.words.map(w => `<option value="${esc(w)}">`).join("");
+  $("ops").innerHTML = Object.entries(INFO.ops).map(([o, c]) => `<button class="chip" data-o="${o}">${o}<small>${esc(c)}</small></button>`).join("");
+  $("ops").querySelectorAll("button").forEach(b => b.onclick = () => { if (prog.length < 12) prog.push(b.dataset.o); drawProg(); });
+  $("presets").innerHTML = INFO.presets.map(([s, ops], i) => `<button class="chip" data-i="${i}">${esc(s)} → ${ops.join(" → ")}</button>`).join("");
+  $("presets").querySelectorAll("button").forEach(b => b.onclick = () => { const [s, ops] = INFO.presets[+b.dataset.i]; $("start").value = s; prog = [...ops]; drawProg(); });
+  const d = INFO.defaults;
+  $("hi").value = d.hi; $("lo").value = d.lo; $("floor").value = d.floor ?? 0.3;
+  $("thsrc").textContent = `Thresholds on p1 (${d.source})`;
+  for (const k of ["hi", "lo", "floor"]) $(k).oninput = sliders;
+  sliders(); drawProg(); drawRoute();
+}
+
+function params(extra) {
+  return new URLSearchParams({start: $("start").value.trim(), ops: prog.join(","), route,
+    hi: $("hi").value, lo: $("lo").value, floor: $("floor").value, ...extra}).toString();
+}
+function stop() { if (src) { src.close(); src = null; } $("go").disabled = false; $("cmp").disabled = false; }
+
+function think() {
+  stop(); showTab("think");
+  $("go").disabled = true; $("cmp").disabled = true;
+  const out = $("think-out");
+  out.innerHTML = `<div class="trace" id="tr"></div><p class="note" id="sum">thinking…</p>`;
+  src = new EventSource("/api/think?" + params());
+  src.addEventListener("task", e => {
+    const t = JSON.parse(e.data);
+    const demos = t.steps.map((s, i) => `Step ${i + 1} (${s.op}, “${s.cue}”), wanted ${s.answers ? s.answers.join(" / ") : "unknown"}:\n` + s.demos.map(([a, b]) => `  Word: ${a}  ${s.cue}: ${b}`).join("\n")).join("\n\n");
+    $("tr").insertAdjacentHTML("beforebegin", `<details><summary>The examples each step was shown</summary><pre>${esc(demos)}</pre></details>`);
+  });
+  src.addEventListener("step", e => {
+    const r = JSON.parse(e.data);
+    $("tr").insertAdjacentHTML("beforeend", handoffHTML(r) + stepHTML(r, INFO.n_blocks));
+  });
+  src.addEventListener("done", e => {
+    const d = JSON.parse(e.data);
+    $("sum").innerHTML = `Answer <b>${esc(d.answer)}</b> ${d.right === true ? "(right)" : d.right === false ? "(wrong)" : ""} · ${d.passes} forward passes · ${d.lexicon} new lexicon lookups · ${d.seconds} s`;
+    stop();
+  });
+  src.addEventListener("fail", e => { $("sum").textContent = "Error: " + JSON.parse(e.data).error; stop(); });
+  src.onerror = () => { if (src) { $("sum").textContent = "Connection lost."; stop(); } };
+}
+
+function compare() {
+  stop(); showTab("compare");
+  $("go").disabled = true; $("cmp").disabled = true;
+  const out = $("compare-out");
+  out.innerHTML = `<p class="note">The same start, program and examples, every way. Thresholds from the sliders.</p><div class="scroll"><table id="ct"><tr><th>way</th><th>answer</th><th></th><th>p1</th><th>passes</th><th>path</th><th>hand-offs</th></tr></table></div><p class="note" id="csum">running…</p>`;
+  src = new EventSource("/api/compare?" + params());
+  src.addEventListener("way", e => {
+    const w = JSON.parse(e.data);
+    const v = w.right === true ? `<span class="verdict good">right</span>` : w.right === false ? `<span class="verdict bad">wrong</span>` : "";
+    $("ct").insertAdjacentHTML("beforeend", `<tr><td>${esc(w.way)}</td><td><b>${esc(w.answer)}</b></td><td>${v}</td><td class="n">${f2(w.p1)}</td><td class="n">${w.passes}</td>
+      <td>${w.path.map(esc).join(" → ")}</td><td>${w.routes.map(r => `<span class="pill ${r}">${r}</span>`).join(" ")}</td></tr>`);
+  });
+  src.addEventListener("done", () => { $("csum").textContent = "done"; stop(); });
+  src.addEventListener("fail", e => { $("csum").textContent = "Error: " + JSON.parse(e.data).error; stop(); });
+  src.onerror = () => { if (src) { $("csum").textContent = "Connection lost."; stop(); } };
+}
+
+async function loadDuel() {
+  const r = await fetch("/api/duel");
+  const el = $("tab-duel");
+  if (!r.ok) { el.innerHTML = `<div class="empty">No duel yet. Run <code>python duel.py</code>, then reload.</div>`; return; }
+  const d = await r.json();
+  el.innerHTML = `<p class="note">From runs/${esc(d.folder)}. <a href="/duel" target="_blank">Open as its own page</a>.</p>` + renderDuel(d.duel);
+}
+
+function showTab(t) {
+  document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-pressed", b.dataset.tab === t));
+  $("tab-think-compare").hidden = t === "duel";
+  $("tab-duel").hidden = t !== "duel";
+  $("think-out").hidden = t !== "think";
+  $("compare-out").hidden = t !== "compare";
+  if (t === "duel") loadDuel();
+}
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+$("go").onclick = think;
+$("cmp").onclick = compare;
+init();
+</script>
+</body>
+</html>
